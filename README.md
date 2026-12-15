@@ -1,10 +1,10 @@
 # Mechatronics Project
 
-Arduino Mega script for a maze-solving robot with line and wall navigation.
+Arduino UNO R4 WiFi sketch for a maze-solving robot with line and wall navigation.
 
 ## Description
 
-This project implements a maze-solving robot using an Arduino Mega 2560. The robot navigates a line maze (black tape on a light surface) using 4 IR sensors, then transitions through an overlap zone into a walled maze using 3 ultrasonic sensors. It uses PID control for both modes, a non-blocking state machine, and dynamic wall switching to solve simply-connected mazes.
+This project implements a maze-solving robot using an Arduino UNO R4 WiFi. The robot navigates a line maze (black tape on a light surface) using 4 IR sensors, then transitions through an overlap zone into a walled maze using 3 ultrasonic sensors. It uses PID control for both modes, a non-blocking state machine, and dynamic wall switching to solve simply-connected mazes.
 
 ## Features
 
@@ -25,33 +25,30 @@ This project implements a maze-solving robot using an Arduino Mega 2560. The rob
 
 | Qty | Component | Purpose | Notes |
 | ----- | --------- | ------- | ----- |
-| 1 | Arduino Mega 2560 | Main controller | Provides 54 digital I/O pins, 16 analog inputs, 15 PWM outputs |
+| 1 | Arduino UNO R4 WiFi | Main controller | 14 digital I/O (6 PWM), 6 analog inputs, 5 V logic, built-in 12x8 LED matrix used for status |
 | 4 | DC gear motors | Drive wheels | One per wheel; skid-steer (tank drive) configuration |
 | 4 | Wheels | Locomotion | Sized to match motor shafts |
-| 2 | L298N dual H-bridge motor drivers | Motor control | Each drives 2 motors (left pair + right pair); supports PWM speed and direction |
+| 1 | L298N dual H-bridge motor driver | Motor control | Channel A drives both left motors in parallel, channel B both right motors |
 | 4 | IR reflectance sensors (analog) | Line detection | Mounted in a row across the front; detect black tape on light surface |
 | 3 | HC-SR04 ultrasonic sensors | Wall detection | Front, left, and right facing; 2-200 cm range |
-| 6 | LEDs (any color) | Status indicators | Power, error, line mode, wall mode, right wall, left wall |
-| 6 | 220-330 ohm resistors | LED current limiting | One per LED |
 | 1 | 8V battery pack (e.g., 6xAA or 2S LiPo) | Power supply | Must supply enough current for 4 motors + logic |
 | 2 | Resistors for voltage divider | Battery monitoring | Scale 8V down to 0-5V for analog pin A4; e.g., 30k + 10k |
-| 1 | Robot chassis / frame | Structure | Must fit 4 motors, sensors, and the Mega |
+| 1 | Robot chassis / frame | Structure | Must fit 4 motors, sensors, and the UNO R4 |
 | - | Jumper wires, breadboard, standoffs | Wiring | As needed for connections |
 
 ### Wiring Summary
 
 **Motor Drivers (L298N):**
 
-| L298N | Channel | Motor | PWM Pin | Direction Pins |
-| ------- | --------- | ------- | --------- | ---------------- |
-| #1 | A | Left Front | 2 | 22, 23 |
-| #1 | B | Left Rear | 3 | 24, 25 |
-| #2 | A | Right Front | 4 | 26, 27 |
-| #2 | B | Right Rear | 5 | 28, 29 |
+| Channel | Motors (wired in parallel) | PWM Pin | Direction Pins |
+| --------- | ------- | --------- | ---------------- |
+| A (OUT1/OUT2) | Left front + left rear | 5 | 7, 8 |
+| B (OUT3/OUT4) | Right front + right rear | 6 | 12, 13 |
 
-- Connect each L298N's `VCC` to the battery pack positive terminal
-- Connect each L298N's `GND` to common ground (shared with Arduino GND)
-- Connect each L298N's `5V` output to nothing (or use one to power the Arduino via the 5V pin if not using USB)
+- Connect the L298N's `VCC` to the battery pack positive terminal (through the power switch)
+- Connect the L298N's `GND` to common ground (shared with Arduino GND)
+- The L298N's `5V` output can power the Arduino's 5V pin when not on USB, or feed the UNO's `VIN` from the battery instead
+- Two TT motors per channel can draw ~2 A at stall, the L298N's per-channel limit — don't hold the robot stalled
 - The ENA/ENB jumpers must be **removed** — the PWM pins replace them
 
 **IR Sensors:**
@@ -70,25 +67,27 @@ This project implements a maze-solving robot using an Arduino Mega 2560. The rob
 
 | Sensor | Direction | Trig Pin | Echo Pin |
 | -------- | ----------- | ---------- | ---------- |
-| Front | Forward | 30 | 31 |
-| Left | Left side | 32 | 33 |
-| Right | Right side | 34 | 35 |
+| Front | Forward | 2 | 3 |
+| Left | Left side | 4 | 9 |
+| Right | Right side | 10 | 11 |
 
 - Power from Arduino 5V; GND to common ground
 - Mount at consistent height (~5-10 cm from ground) for reliable wall detection
 
-**LEDs:**
+**Status display (no wiring):**
 
-| LED | Function | Pin | Color |
-| ----- | ---------- | ----- | ------- |
-| Power | Robot is running | 36 | Green |
-| Error | Fault detected (e.g., low battery) | 37 | Red |
-| Line | Line-following mode active | 38 | Blue |
-| Wall | Wall-following mode active | 39 | Yellow |
-| Right | Following right wall | 40 | White |
-| Left | Following left wall | 41 | White |
+The six status indicators are drawn on the UNO R4 WiFi's built-in 12x8 LED matrix as 2-column blocks, left to right:
 
-- Each LED needs a 220-330 ohm resistor in series to GND
+| Block | Indicator | Meaning |
+| ----- | --------- | ------- |
+| 1 | Power | Robot is running |
+| 2 | Error | Fault detected (e.g., low battery) |
+| 3 | Line | Line-following mode active |
+| 4 | Wall | Wall-following mode active |
+| 5 | Right | Following right wall |
+| 6 | Left | Following left wall |
+
+Pins D0 and D1 are free (USB serial on the R4 does not use them).
 
 **Battery Monitor:**
 
@@ -100,12 +99,13 @@ This project implements a maze-solving robot using an Arduino Mega 2560. The rob
 ## Dependencies
 
 - [NewPing library](https://bitbucket.org/teckel12/arduino-new-ping/downloads/) (install via Arduino Library Manager)
+- Arduino UNO R4 Boards package (Boards Manager), which includes `Arduino_LED_Matrix`
 
 ## Setup
 
 1. Wire the components as per the pin definitions in Section 2 of `MazeRobot.ino`.
 2. Install the NewPing library in the Arduino IDE.
-3. Upload `MazeRobot.ino` to your Arduino Mega.
+3. Upload `MazeRobot.ino` to your Arduino UNO R4 WiFi.
 
 ## Continuous Integration
 
@@ -113,7 +113,7 @@ Two GitHub Actions workflows run on every pull request:
 
 | Workflow | What it does |
 | --- | --- |
-| `Build` | Compiles the sketch for `arduino:avr:mega` with `--warnings all` and posts flash/SRAM usage to the run summary. |
+| `Build` | Compiles the sketch for `arduino:renesas_uno:unor4wifi` with `--warnings all` and posts flash/SRAM usage to the run summary. |
 | `Claude Review` | Reviews the diff for embedded-specific problems — SRAM pressure, `millis()` rollover, 16-bit `int` overflow, blocking calls in `loop()`. |
 
 A green `Build` means the sketch compiles; it does not verify any robot behavior. That still requires the hardware.
@@ -121,9 +121,9 @@ A green `Build` means the sketch compiles; it does not verify any robot behavior
 To run the same compile locally:
 
 ```
-arduino-cli core install arduino:avr@1.8.7
+arduino-cli core install arduino:renesas_uno@1.5.3
 arduino-cli lib install NewPing@1.9.7
-arduino-cli compile --fqbn arduino:avr:mega --warnings all MazeRobot
+arduino-cli compile --fqbn arduino:renesas_uno:unor4wifi --warnings all MazeRobot
 ```
 
 ### Enabling `Claude Review`

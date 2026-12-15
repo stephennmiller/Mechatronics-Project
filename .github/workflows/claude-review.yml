@@ -1,7 +1,7 @@
 name: Claude Review
 
 # Reviews every non-draft PR against main. The review prompt is written for
-# this repo specifically -- a single AVR sketch with no test harness -- so it
+# this repo specifically -- a single Arduino sketch with no test harness -- so it
 # looks for embedded failure modes (SRAM, millis() rollover, 16-bit int math,
 # blocking calls) rather than the generic web-app checklist.
 #
@@ -68,7 +68,7 @@ jobs:
 
             Review this pull request. The project is a maze-solving robot: one
             monolithic Arduino sketch (MazeRobot/MazeRobot.ino) targeting an
-            Arduino Mega 2560 (ATmega2560, 8 KB SRAM, 256 KB flash, 16-bit int).
+            Arduino UNO R4 WiFi (Renesas RA4M1 Cortex-M4, 32 KB SRAM, 256 KB flash, 32-bit int).
             Read CLAUDE.md and docs/ARCHITECTURE.md before reviewing.
 
             Focus on the failure modes that actually bite this codebase:
@@ -81,16 +81,16 @@ jobs:
                (`now - start >= interval`). Flag any `start + interval <= now`
                form, or a timestamp stored in a signed or too-narrow type.
 
-            3. SRAM. Globals already use ~14% of 8 KB. Flag new large globals or
+            3. SRAM. Keep globals small (32 KB total). Flag new large globals or
                arrays, string literals not wrapped in F(), snprintf stack
                buffers over 120 bytes, and any dynamic allocation (malloc, new,
                or the String class) -- the project forbids all three.
 
-            4. AVR libc limits. snprintf on AVR does not support %f. Float
-               output must go through dtostrf() or an integer cast.
+            4. Portability. Keep %f out of snprintf (cast to int) so the sketch
+               still builds on AVR boards.
 
-            5. 16-bit int. On AVR `int` is 16 bits. Flag arithmetic that can
-               exceed +/-32767 -- multiplied analogRead values, PID terms,
+            5. Integer width. `int` is 32 bits on the R4 but 16 on AVR; keep
+               arithmetic 16-bit-safe. Flag arithmetic that can exceed +/-32767 -- multiplied analogRead values, PID terms,
                accumulated error, millis() results assigned to int.
 
             6. Convention: every tunable constant belongs in Section 3 of the

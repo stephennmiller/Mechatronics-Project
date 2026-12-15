@@ -1,7 +1,8 @@
 // ========================================================
-//  MazeRobot.ino - Maze-Solving Robot for Arduino Mega
-//  Hardware: 4 DC motors (2x L298N), 4 IR sensors,
-//            3 Ultrasonic sensors, 6 LEDs
+//  MazeRobot.ino - Maze-Solving Robot for Arduino UNO R4 WiFi
+//  Hardware: 4 DC motors (1x L298N, 2 motors per channel),
+//            4 IR sensors, 3 Ultrasonic sensors,
+//            status shown on the board's 12x8 LED matrix
 //  UCF Mechatronics Project
 //
 //  OVERVIEW:
@@ -22,8 +23,8 @@
 //  - Isolated PID controllers: line and wall modes each
 //    have their own PID state (integral, previous error)
 //    to prevent cross-contamination on mode switches.
-//  - Motor abstraction: each motor is a struct with its
-//    own trim offset for physical calibration.
+//  - Motor abstraction: each side (two motors wired in
+//    parallel) is a struct with its own trim offset.
 //
 //  STATE MACHINE DIAGRAM:
 //    LINE_FOLLOWING ──> MODE_SWITCH ──> WALL_FOLLOWING
@@ -39,9 +40,11 @@
 //
 //  DEPENDENCIES:
 //  - NewPing library (install via Arduino IDE Library Manager)
+//  - Arduino_LED_Matrix (bundled with the UNO R4 board package)
 // ========================================================
 
 #include <NewPing.h>
+#include <Arduino_LED_Matrix.h>
 
 // Forward declarations to prevent Arduino auto-prototype errors.
 // The Arduino preprocessor generates function prototypes at the top
@@ -103,33 +106,28 @@ bool checkStuck();
 // SECTION 2: PIN ASSIGNMENTS
 //
 // Change these ONLY when you physically rewire the robot.
-// All PWM-capable pins (ENA/ENB) must be on Arduino Mega
-// PWM pins: 2-13 and 44-46. Direction pins (IN1-IN8) can
-// be any digital pin.
+// Board: Arduino UNO R4 WiFi (5 V I/O). PWM-capable pins are
+// 3, 5, 6, 9, 10 and 11, so ENA/ENB must be on two of those.
+// Direction pins (IN1-IN4) can be any digital pin.
 //
 // WIRING SUMMARY:
-//   L298N #1 controls the LEFT side (front + rear motors)
-//   L298N #2 controls the RIGHT side (front + rear motors)
-//   Each L298N has two H-bridge channels (A and B):
-//     Channel A: ENA (speed via PWM), IN1+IN2 (direction)
-//     Channel B: ENB (speed via PWM), IN3+IN4 (direction)
+//   One L298N drives both sides (skid-steer):
+//     Channel A (OUT1/OUT2): both LEFT motors in parallel
+//     Channel B (OUT3/OUT4): both RIGHT motors in parallel
+//     ENA/ENB jumpers removed: speed comes from the PWM pins
+//   Two TT motors per channel can draw ~2 A at stall, the
+//   L298N's per-channel limit: avoid holding the robot stalled.
 // =====================================================
 
-// L298N #1 - Left Motors
-#define PIN_ENA1 2    // Left Front Speed (PWM) - L298N #1 Channel A
-#define PIN_IN1  22   // Left Front Direction 1
-#define PIN_IN2  23   // Left Front Direction 2
-#define PIN_ENB1 3    // Left Rear Speed (PWM)  - L298N #1 Channel B
-#define PIN_IN3  24   // Left Rear Direction 1
-#define PIN_IN4  25   // Left Rear Direction 2
+// L298N - Left Motors (Channel A)
+#define PIN_ENA  5    // Left Speed (PWM)
+#define PIN_IN1  7    // Left Direction 1
+#define PIN_IN2  8    // Left Direction 2
 
-// L298N #2 - Right Motors
-#define PIN_ENA2 4    // Right Front Speed (PWM) - L298N #2 Channel A
-#define PIN_IN5  26   // Right Front Direction 1
-#define PIN_IN6  27   // Right Front Direction 2
-#define PIN_ENB2 5    // Right Rear Speed (PWM)  - L298N #2 Channel B
-#define PIN_IN7  28   // Right Rear Direction 1
-#define PIN_IN8  29   // Right Rear Direction 2
+// L298N - Right Motors (Channel B)
+#define PIN_ENB  6    // Right Speed (PWM)
+#define PIN_IN3  12   // Right Direction 1
+#define PIN_IN4  13   // Right Direction 2 (also drives the onboard "L" LED)
 
 // IR Sensors
 // Arranged in a line across the front of the robot, evenly spaced.
@@ -142,21 +140,22 @@ bool checkStuck();
 
 // Ultrasonic Sensors (HC-SR04 compatible, used with NewPing library)
 // Each sensor has a TRIG (output) and ECHO (input) pin.
-#define PIN_TRIG_FRONT 30
-#define PIN_ECHO_FRONT 31
-#define PIN_TRIG_LEFT  32
-#define PIN_ECHO_LEFT  33
-#define PIN_TRIG_RIGHT 34
-#define PIN_ECHO_RIGHT 35
+#define PIN_TRIG_FRONT 2
+#define PIN_ECHO_FRONT 3
+#define PIN_TRIG_LEFT  4
+#define PIN_ECHO_LEFT  9
+#define PIN_TRIG_RIGHT 10
+#define PIN_ECHO_RIGHT 11
 
-// Status LEDs
-// These provide visual feedback about the robot's current state.
-#define PIN_LED_POWER  36   // ON when robot is powered and running
-#define PIN_LED_ERROR  37   // ON when in error state (e.g., low battery)
-#define PIN_LED_LINE   38   // ON during line-following mode
-#define PIN_LED_WALL   39   // ON during wall-following mode
-#define PIN_LED_RIGHT  40   // ON when following the right wall
-#define PIN_LED_LEFT   41   // ON when following the left wall
+// Status indicators (no pins: drawn on the onboard 12x8 LED matrix)
+// Six 2-column blocks across the matrix, left to right, in this order.
+#define LED_POWER  0   // ON when robot is powered and running
+#define LED_ERROR  1   // ON when in error state (e.g., low battery)
+#define LED_LINE   2   // ON during line-following mode
+#define LED_WALL   3   // ON during wall-following mode
+#define LED_RIGHT  4   // ON when following the right wall
+#define LED_LEFT   5   // ON when following the left wall
+#define NUM_LEDS   6
 
 // Battery voltage sense (via voltage divider to keep within 0-5V)
 #define PIN_BATTERY    A4
@@ -170,19 +169,17 @@ bool checkStuck();
 // =====================================================
 
 // -- Motor Calibration --
-#define NUM_MOTORS            4   // Left-front, left-rear, right-front, right-rear
+#define NUM_MOTORS            2   // Left side, right side (two motors each, wired in parallel)
 #define BASE_SPEED          150   // Default forward PWM (0-255)
 #define SLOW_SPEED          100   // Tight-space PWM
 #define TURN_SPEED           75   // PWM during spin turns
 #define BACKUP_SPEED         75   // PWM during reverse before turns
 #define LINE_MIN_SPEED      -50   // Min wheel speed in line PID (negative = reverse for sharp turns)
 
-// Per-motor speed trim offsets (-30 to +30).
-// If the robot drifts right, increase left trims or decrease right trims.
-#define TRIM_LEFT_FRONT       0
-#define TRIM_LEFT_REAR        0
-#define TRIM_RIGHT_FRONT      0
-#define TRIM_RIGHT_REAR       0
+// Per-side speed trim offsets (-30 to +30).
+// If the robot drifts right, increase the left trim or decrease the right trim.
+#define TRIM_LEFT             0
+#define TRIM_RIGHT            0
 
 // -- Turn Timing (ms) --
 // These depend on motor speed, wheel diameter, and track width.
@@ -345,7 +342,7 @@ float pidCompute(PIDController* pid, float error) {
   float dt = (now - pid->lastTime) / 1000.0;
   if (dt <= 0.001) {
     // Less than 1ms elapsed - too short for a meaningful derivative.
-    // This can happen if loop() runs faster than 1ms on the Mega.
+    // This can happen if loop() runs faster than 1ms.
     return constrain(pid->Kp * error, pid->outMin, pid->outMax);
   }
 
@@ -578,14 +575,29 @@ enum JunctionStrategy : uint8_t {
 // =====================================================
 
 // --- Motors ---
-// Four motors, individually controlled. Left side shares speed
-// commands, right side shares speed commands (skid-steer).
+// One L298N channel per side; each channel drives that side's
+// two motors in parallel (skid-steer).
 // The trim offsets come from the TRIM_* calibration constants.
-Motor motorLF = { PIN_ENA1, PIN_IN1, PIN_IN2, TRIM_LEFT_FRONT };   // Left Front
-Motor motorLR = { PIN_ENB1, PIN_IN3, PIN_IN4, TRIM_LEFT_REAR };    // Left Rear
-Motor motorRF = { PIN_ENA2, PIN_IN5, PIN_IN6, TRIM_RIGHT_FRONT };  // Right Front
-Motor motorRR = { PIN_ENB2, PIN_IN7, PIN_IN8, TRIM_RIGHT_REAR };   // Right Rear
-Motor* allMotors[] = { &motorLF, &motorLR, &motorRF, &motorRR };   // Array for batch ops
+Motor motorL = { PIN_ENA, PIN_IN1, PIN_IN2, TRIM_LEFT };    // Left side
+Motor motorR = { PIN_ENB, PIN_IN3, PIN_IN4, TRIM_RIGHT };   // Right side
+Motor* allMotors[] = { &motorL, &motorR };                   // Array for batch ops
+
+// --- Status display ---
+// The six status indicators are 2x4 blocks on the onboard LED matrix.
+ArduinoLEDMatrix matrix;
+uint8_t ledFrame[8][12];
+bool statusOn[NUM_LEDS];
+
+// setLed: turn status indicator `led` (LED_*) on or off; redraws only on change.
+void setLed(uint8_t led, bool on) {
+  if (led >= NUM_LEDS || statusOn[led] == on) return;
+  statusOn[led] = on;
+  for (uint8_t r = 2; r < 6; r++) {
+    ledFrame[r][2 * led] = on;
+    ledFrame[r][2 * led + 1] = on;
+  }
+  matrix.renderBitmap(ledFrame, 8, 12);
+}
 
 // --- Ultrasonic Sensors ---
 // NewPing handles the trigger/echo pulse timing internally.
@@ -669,10 +681,8 @@ int wallTransitionCounter = 0; // Debounce counter for line->wall transition
 //     driveTank(100, 50)    -> gentle right curve
 //     driveTank(-100, -100) -> drive straight backward
 void driveTank(int leftSpeed, int rightSpeed) {
-  motorSet(&motorLF, leftSpeed);
-  motorSet(&motorLR, leftSpeed);
-  motorSet(&motorRF, rightSpeed);
-  motorSet(&motorRR, rightSpeed);
+  motorSet(&motorL, leftSpeed);
+  motorSet(&motorR, rightSpeed);
 }
 
 // driveStop: Coast all motors (free-spin to a stop).
@@ -922,7 +932,7 @@ void calibrateIRSensors() {
     // Phase transition
     if (phase1 && elapsed >= IR_CAL_SETTLE_MS) {
       phase1 = false;
-      digitalWrite(PIN_LED_LINE, HIGH);  // Solid ON for phase 2
+      setLed(LED_LINE, HIGH);  // Solid ON for phase 2
       DEBUG_PRINTLN("Phase 2: Sweep robot OFF the line...");
     }
 
@@ -930,7 +940,7 @@ void calibrateIRSensors() {
     if (phase1 && (now - lastBlink >= 100)) {
       lastBlink = now;
       ledState = !ledState;
-      digitalWrite(PIN_LED_LINE, ledState ? HIGH : LOW);
+      setLed(LED_LINE, ledState ? HIGH : LOW);
     }
 
     // Sample at IR_CAL_SAMPLE_INTERVAL
@@ -946,7 +956,7 @@ void calibrateIRSensors() {
     }
   }
 
-  digitalWrite(PIN_LED_LINE, LOW);
+  setLed(LED_LINE, LOW);
 
   // Validate: every sensor must have sufficient range
   bool valid = true;
@@ -970,9 +980,9 @@ void calibrateIRSensors() {
 
     // Blink ERROR LED 3 times as visual warning
     for (int i = 0; i < 3; i++) {
-      digitalWrite(PIN_LED_ERROR, HIGH);
+      setLed(LED_ERROR, HIGH);
       delay(150);
-      digitalWrite(PIN_LED_ERROR, LOW);
+      setLed(LED_ERROR, LOW);
       delay(150);
     }
     return;
@@ -1000,7 +1010,7 @@ void calibrateIRSensors() {
   }
   irCalibrated = true;
 
-  // Debug output (integers only — no %f on AVR)
+  // Debug output (integers only — keeps it portable to AVR, which lacks %f)
   DEBUG_PRINTLN("CAL OK:");
   DEBUG_PRINTF("  Polarity: %s\n", irHighOnLine ? "HIGH_ON_LINE" : "LOW_ON_LINE");
   for (int i = 0; i < NUM_IR_SENSORS; i++) {
@@ -1009,7 +1019,7 @@ void calibrateIRSensors() {
   }
 
   // Indicate success: LINE LED solid ON briefly
-  digitalWrite(PIN_LED_LINE, HIGH);
+  setLed(LED_LINE, HIGH);
 }
 
 // =====================================================
@@ -1173,8 +1183,8 @@ void followWall() {
       followRightWall = true;
       wallSwitchCounter = 0;
       pidReset(&pidWall);  // Reset PID to prevent integral carryover
-      digitalWrite(PIN_LED_RIGHT, HIGH);
-      digitalWrite(PIN_LED_LEFT, LOW);
+      setLed(LED_RIGHT, HIGH);
+      setLed(LED_LEFT, LOW);
       DEBUG_PRINTLN("Switched to RIGHT wall");
     }
   } else if (shouldSwitchToLeft && followRightWall) {
@@ -1183,8 +1193,8 @@ void followWall() {
       followRightWall = false;
       wallSwitchCounter = 0;
       pidReset(&pidWall);
-      digitalWrite(PIN_LED_RIGHT, LOW);
-      digitalWrite(PIN_LED_LEFT, HIGH);
+      setLed(LED_RIGHT, LOW);
+      setLed(LED_LEFT, HIGH);
       DEBUG_PRINTLN("Switched to LEFT wall");
     }
   } else {
@@ -1293,10 +1303,10 @@ void switchToWallMode() {
   timerStart(&stateTimer, MODE_SWITCH_PAUSE);
 
   // Update LEDs to reflect new mode
-  digitalWrite(PIN_LED_LINE, LOW);
-  digitalWrite(PIN_LED_WALL, HIGH);
-  digitalWrite(PIN_LED_RIGHT, HIGH);  // Start with right wall by default
-  digitalWrite(PIN_LED_LEFT, LOW);
+  setLed(LED_LINE, LOW);
+  setLed(LED_WALL, HIGH);
+  setLed(LED_RIGHT, HIGH);  // Start with right wall by default
+  setLed(LED_LEFT, LOW);
 
   // Fresh PID state for wall following (no carryover from line mode)
   pidReset(&pidWall);
@@ -1325,9 +1335,9 @@ bool isExitFound() {
 void victoryBlink() {
   DEBUG_PRINTLN("=== EXIT FOUND ===");
   for (int i = 0; i < 5; i++) {
-    digitalWrite(PIN_LED_WALL, HIGH);
+    setLed(LED_WALL, HIGH);
     delay(200);
-    digitalWrite(PIN_LED_WALL, LOW);
+    setLed(LED_WALL, LOW);
     delay(200);
   }
 }
@@ -1366,11 +1376,11 @@ void victoryBlink() {
 void enterErrorState(const char* message) {
   currentState = STATE_ERROR;
   driveStop();
-  digitalWrite(PIN_LED_ERROR, HIGH);
-  digitalWrite(PIN_LED_LINE, LOW);
-  digitalWrite(PIN_LED_WALL, LOW);
-  digitalWrite(PIN_LED_RIGHT, LOW);
-  digitalWrite(PIN_LED_LEFT, LOW);
+  setLed(LED_ERROR, HIGH);
+  setLed(LED_LINE, LOW);
+  setLed(LED_WALL, LOW);
+  setLed(LED_RIGHT, LOW);
+  setLed(LED_LEFT, LOW);
   DEBUG_PRINT("ERROR: ");
   DEBUG_PRINTLN(message);
 }
@@ -1569,7 +1579,7 @@ bool checkStuck() {
 void setup() {
   #ifdef DEBUG
     Serial.begin(115200);  // 115200 baud: fast enough to minimize
-                           // serial blocking time on the Mega
+                           // serial blocking time
     DEBUG_PRINTLN("MazeRobot starting...");
   #endif
 
@@ -1580,18 +1590,14 @@ void setup() {
   // Initialize all motor pins (enable + 2 direction each)
   for (int i = 0; i < NUM_MOTORS; i++) motorInit(allMotors[i]);
 
-  // Initialize all 6 LED pins and turn them all off
-  const int ledPins[] = { PIN_LED_POWER, PIN_LED_ERROR, PIN_LED_LINE,
-                          PIN_LED_WALL, PIN_LED_RIGHT, PIN_LED_LEFT };
-  for (int pin : ledPins) {
-    pinMode(pin, OUTPUT);
-    digitalWrite(pin, LOW);
-  }
+  // Start the LED matrix with all six status indicators off
+  matrix.begin();
+  matrix.renderBitmap(ledFrame, 8, 12);
 
   // Turn on power LED (indicates robot is running) and
   // line mode LED (initial navigation mode)
-  digitalWrite(PIN_LED_POWER, HIGH);
-  digitalWrite(PIN_LED_LINE, HIGH);
+  setLed(LED_POWER, HIGH);
+  setLed(LED_LINE, HIGH);
 
   // Ensure all motors start stopped
   driveStop();
@@ -1602,8 +1608,8 @@ void setup() {
   calibrateIRSensors();
 
   // Ensure LEDs reflect initial state after calibration
-  digitalWrite(PIN_LED_POWER, HIGH);
-  digitalWrite(PIN_LED_LINE, HIGH);
+  setLed(LED_POWER, HIGH);
+  setLed(LED_LINE, HIGH);
 
   // Log active junction strategy
   #ifdef DEBUG

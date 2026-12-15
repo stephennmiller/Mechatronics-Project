@@ -4,18 +4,18 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Arduino Mega 2560-based maze-solving robot for UCF Mechatronics course. Solves a dual-maze problem: line maze (IR sensors + PID) then wall maze (ultrasonic sensors + PID), with automatic transition detection. The entire codebase is a single monolithic Arduino sketch at `MazeRobot/MazeRobot.ino`.
+Arduino UNO R4 WiFi-based maze-solving robot for UCF Mechatronics course. Solves a dual-maze problem: line maze (IR sensors + PID) then wall maze (ultrasonic sensors + PID), with automatic transition detection. The entire codebase is a single monolithic Arduino sketch at `MazeRobot/MazeRobot.ino`.
 
 ## Build & Upload
 
 - **IDE:** Arduino IDE (no Makefile, PlatformIO, or CLI build system)
-- **Board:** Arduino Mega 2560
+- **Board:** Arduino UNO R4 WiFi (`arduino:renesas_uno` core; status LEDs are drawn on its built-in LED matrix via `Arduino_LED_Matrix`)
 - **Library dependency:** NewPing (install via Arduino Library Manager)
 - **Serial monitor:** 115200 baud for debug output
 - **No unit tests** — behavior is verified via serial debug output and physical testing
-- **CI:** `.github/workflows/build.yml` compiles the sketch for `arduino:avr:mega` on every PR and reports flash/SRAM usage. Reproduce locally with:
+- **CI:** `.github/workflows/build.yml` compiles the sketch for `arduino:renesas_uno:unor4wifi` on every PR and reports flash/SRAM usage. Reproduce locally with:
   ```
-  arduino-cli compile --fqbn arduino:avr:mega --warnings all MazeRobot
+  arduino-cli compile --fqbn arduino:renesas_uno:unor4wifi --warnings all MazeRobot
   ```
   A green build means it compiles, nothing more — it does not exercise any robot behavior.
 - **PR review:** `.github/workflows/claude-review.yml` runs Claude on every non-draft PR. Requires both the [Claude GitHub App](https://github.com/apps/claude) installed on the repo and a `CLAUDE_CODE_OAUTH_TOKEN` secret; without the secret the job emits a warning and skips.
@@ -61,14 +61,14 @@ Any state → ERROR_STATE or EXIT_FOUND (terminal)
 
 - **All tuning happens in Section 3** (calibration constants). Never scatter magic numbers elsewhere.
 - **Motor direction encoding:** Positive speed = forward, negative = backward, zero = coast. Trim offsets are clamped to preserve sign.
-- **AVR limitation:** `snprintf` on AVR does not support `%f` for floats. Use `dtostrf()` or cast to int for debug output.
+- **Portability:** keep debug output free of `%f` in `snprintf` (cast to int) so the sketch still builds on AVR boards too.
 - **Naming:** `camelCase` for functions, `UPPER_CASE` for constants, descriptive pin names in Section 2.
 - **Memory:** Stack buffers limited to 120 bytes for `snprintf`. No dynamic allocation.
 
 ## Hardware Reference
 
-- **Motors:** 4x DC gear motors, skid-steer (tank drive), driven by 2x L298N H-bridge modules
+- **Motors:** 4x DC gear motors, skid-steer (tank drive), driven by 1x L298N — each channel drives one side's two motors in parallel
 - **Sensors:** 4x analog IR reflectance (A0-A3) for line detection, 3x HC-SR04 ultrasonic (front/left/right) for wall detection
-- **LEDs:** 6 status indicators (power, error, line mode, wall mode, right wall, left wall)
+- **Status:** 6 indicators (power, error, line mode, wall mode, right wall, left wall) as blocks on the onboard LED matrix — `setLed(LED_*, on)`
 - **Battery monitor:** Voltage divider on A4
 - Full pin mapping is in Section 2 and `README.md`
