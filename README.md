@@ -34,7 +34,7 @@ This project implements a maze-solving robot using an Arduino UNO R4 WiFi. The r
 | 1 | 8V battery pack (e.g., 6xAA or 2S LiPo) | Power supply | Must supply enough current for 4 motors + logic |
 | 2 | Resistors for voltage divider | Battery monitoring | Scale 8V down to 0-5V for analog pin A4; e.g., 30k + 10k; on the shield |
 | 1 | Robot chassis / frame | Structure | Must fit 4 motors, sensors, and the UNO R4 |
-| 1 | Arduino Proto Shield Rev3 + stacking headers | Carries the MCP23008, 5V/GND bus and battery divider | Build steps and hole map: [docs/SHIELD_BUILD.md](docs/SHIELD_BUILD.md) |
+| 1 | Arduino Proto Shield Rev3 + stacking headers | Carries the MCP23008, 5V/GND bus, battery divider and ENA/ENB pull-downs | Build steps and hole map: [docs/SHIELD_BUILD.md](docs/SHIELD_BUILD.md) |
 | 1 | MCP23008-E/P (DIP-18) + 2× 4.7 kΩ + 100 nF | L298N direction pins over Qwiic | On the shield |
 | - | Dupont jumper wires, standoffs | Wiring | As needed for connections |
 
