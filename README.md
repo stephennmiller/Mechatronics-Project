@@ -32,9 +32,11 @@ This project implements a maze-solving robot using an Arduino UNO R4 WiFi. The r
 | 4 | IR reflectance sensors (analog) | Line detection | Mounted in a row across the front; detect black tape on light surface |
 | 3 | HC-SR04 ultrasonic sensors | Wall detection | Front, left, and right facing; 2-200 cm range |
 | 1 | 8V battery pack (e.g., 6xAA or 2S LiPo) | Power supply | Must supply enough current for 4 motors + logic |
-| 2 | Resistors for voltage divider | Battery monitoring | Scale 8V down to 0-5V for analog pin A4; e.g., 30k + 10k |
+| 2 | Resistors for voltage divider | Battery monitoring | Scale 8V down to 0-5V for analog pin A4; e.g., 30k + 10k; on the shield |
 | 1 | Robot chassis / frame | Structure | Must fit 4 motors, sensors, and the UNO R4 |
-| - | Jumper wires, breadboard, standoffs | Wiring | As needed for connections |
+| 1 | Arduino Proto Shield Rev3 + stacking headers | Carries the MCP23008, 5V/GND bus and battery divider | Build steps and hole map: [docs/SHIELD_BUILD.md](docs/SHIELD_BUILD.md) |
+| 1 | MCP23008-E/P (DIP-18) + 2× 4.7 kΩ + 100 nF | L298N direction pins over Qwiic | On the shield |
+| - | Dupont jumper wires, standoffs | Wiring | As needed for connections |
 
 ### Wiring Summary
 
@@ -108,7 +110,7 @@ D0 is a wheel encoder input; D1, D7 and D13 are free (USB serial on the R4 does 
 
 **Battery Monitor:**
 
-- Voltage divider from battery positive to pin A4
+- Voltage divider from battery positive to pin A4 (on the shield; battery lead plugs into its VBAT/GND header)
 - Formula: `R2 / (R1 + R2)` must scale the max battery voltage to under 5V
 - Example: R1 = 30k, R2 = 10k → 8V * 10/(30+10) = 2V at pin (safe)
 - Update `VOLTAGE_SCALE` in Section 3 of `MazeRobot.ino` to match your resistors
