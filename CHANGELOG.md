@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Wheel encoders: four LM393 slot sensors counted by interrupts on D8, D12, D0 and A5 (IRQ channels from the UNO R4 core 1.5.3 pin table). `encoderUpdate()` fills `odomTicks[]` and `odomSpeedMmS[]` per side; `setup()` checks every encoder pin was granted an interrupt
-- MCP23008 I/O expander on the Qwiic bus (`Wire1`) drives L298N IN1–IN4. A direction write happens only when the bits change; if the expander does not acknowledge, that motor's PWM is cut to 0
+- MCP23008 I/O expander on the Qwiic bus (`Wire1`) drives L298N IN1–IN4. A direction write happens only when the bits change; if the expander stops acknowledging, the robot stops and enters the error state
 
 ### Changed
 

@@ -46,14 +46,14 @@ This project implements a maze-solving robot using an Arduino UNO R4 WiFi. The r
 | B (OUT3/OUT4) | Right front + right rear | 6 | MCP23008 GP2, GP3 |
 
 - IN1–IN4 come from an MCP23008 I/O expander on a proto shield, wired to the UNO's Qwiic socket (`Wire1`, 3.3 V, address 0x20: A0–A2 to GND, RESET to 3.3 V, 4.7 kΩ pull-ups on SDA/SCL, 100 nF across VDD/VSS). A 3.3 V high is above the L298's 2.3 V input threshold
-- If the expander does not answer at startup the robot goes straight to the error state
+- If the expander does not answer at startup, or stops answering during a run, the robot stops and enters the error state
 
 - Connect the L298N's `VCC` to the battery pack positive terminal (through the power switch)
 - Connect the L298N's `GND` to common ground (shared with Arduino GND)
 - The L298N's `5V` output can power the Arduino's 5V pin when not on USB, or feed the UNO's `VIN` from the battery instead
 - Two TT motors per channel can draw ~2 A at stall, the L298N's per-channel limit — don't hold the robot stalled
 - The ENA/ENB jumpers must be **removed** — the PWM pins replace them
-- Fit a 10 kΩ pull-down from ENA to GND and from ENB to GND. While the UNO resets or takes an upload its pins float and the bootloader blinks D13 (IN4); the pull-downs keep both channels off until `setup()` drives the PWM pins
+- Fit a 10 kΩ pull-down from ENA to GND and from ENB to GND. While the UNO resets or takes an upload the PWM pins float, and the MCP23008 (RESET tied to 3.3 V) keeps driving the last direction; the pull-downs keep both channels off until `setup()` drives the PWM pins
 
 **IR Sensors:**
 
@@ -89,7 +89,7 @@ This project implements a maze-solving robot using an Arduino UNO R4 WiFi. The r
 
 - Power from 5V; `DO` to the pin above, `AO` unused
 - The interrupt pins come from the UNO R4 core 1.5.3 pin table (`variants/UNOWIFIR4/pinmux.inc`); Arduino's documentation lists only D2/D3. `setup()` enters the error state if any encoder pin is refused an interrupt
-- `encoderUpdate()` gives signed ticks (`odomTicks[]`) and speed in mm/s (`odomSpeedMmS[]`) per side every 100 ms. The disks give no direction, so the sign comes from the last motor command
+- `encoderUpdate()` gives signed ticks (`odomTicks[]`) and speed in mm/s (`odomSpeedMmS[]`) per side every 100 ms. The disks give no direction, so each edge takes the sign of that side's motor command at that moment
 
 **Status display (no wiring):**
 

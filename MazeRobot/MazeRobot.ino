@@ -434,7 +434,7 @@ struct Motor {
 // and unchanged directions cost no bus traffic at all.
 uint8_t expOut = 0;
 bool expOk = false;
-int8_t sideDir[NUM_MOTORS] = {0, 0};  // Last commanded direction per side (+1/-1/0), for encoder sign
+volatile int8_t sideDir[NUM_MOTORS] = {0, 0};  // Last commanded direction per side (+1/-1/0); read by the encoder ISRs
 
 bool expWriteReg(uint8_t reg, uint8_t val) {
   Wire1.beginTransmission(EXP_ADDR);
@@ -646,15 +646,15 @@ Motor motorR = { PIN_ENB, EXP_IN3, EXP_IN4, 1, TRIM_RIGHT };   // Right side
 Motor* allMotors[] = { &motorL, &motorR };                      // Array for batch ops
 
 // --- Wheel encoders ---
-// ISRs only count edges. The slot disks give no direction, so
-// encoderUpdate() signs each side's ticks by its last commanded direction
-// (sideDir). Ticks while coasting after a stop are not counted.
+// The slot disks give no direction, so each ISR adds its side's commanded
+// direction (sideDir) at the moment of the edge: a reversal mid-window is
+// signed correctly. Ticks while coasting after a stop (sideDir 0) are not counted.
 const uint8_t encPins[4] = { PIN_ENC_LF, PIN_ENC_LR, PIN_ENC_RF, PIN_ENC_RR };
-volatile uint32_t encCount[4] = {0, 0, 0, 0};
-void encIsrLF() { encCount[0]++; }
-void encIsrLR() { encCount[1]++; }
-void encIsrRF() { encCount[2]++; }
-void encIsrRR() { encCount[3]++; }
+volatile int32_t encCount[4] = {0, 0, 0, 0};  // Signed running total per wheel
+void encIsrLF() { encCount[0] += sideDir[0]; }
+void encIsrLR() { encCount[1] += sideDir[0]; }
+void encIsrRF() { encCount[2] += sideDir[1]; }
+void encIsrRR() { encCount[3] += sideDir[1]; }
 void (* const encIsrs[4])() = { encIsrLF, encIsrLR, encIsrRF, encIsrRR };
 
 int32_t odomTicks[NUM_MOTORS] = {0, 0};      // Signed ticks per side (mean of front and rear wheel)
@@ -1735,24 +1735,23 @@ unsigned long irNoiseSeed() {
   return seed;
 }
 
-// encoderUpdate: every ENC_SPEED_WINDOW_MS, turn new edge counts into
-// signed per-side ticks and speed. Each side is the mean of its two wheels.
+// encoderUpdate: every ENC_SPEED_WINDOW_MS, turn the signed edge totals into
+// per-side ticks and speed. Each side is the mean of its two wheels.
 void encoderUpdate() {
-  static uint32_t last[4] = {0, 0, 0, 0};
+  static int32_t lastSum[NUM_MOTORS] = {0, 0};
   static unsigned long lastMs = 0;
   unsigned long now = millis();
   if (now - lastMs < ENC_SPEED_WINDOW_MS) return;
-  uint32_t snap[4];
+  int32_t snap[4];
   noInterrupts();
   for (int i = 0; i < 4; i++) snap[i] = encCount[i];
   interrupts();
   for (int side = 0; side < NUM_MOTORS; side++) {
-    uint32_t d = (snap[2 * side] - last[2 * side]) + (snap[2 * side + 1] - last[2 * side + 1]);  // wraps safely
-    int32_t signedTicks = (int32_t)(d / 2) * sideDir[side];
-    odomTicks[side] += signedTicks;
-    odomSpeedMmS[side] = signedTicks * MM_PER_TICK * 1000.0 / (now - lastMs);
+    int32_t sum = snap[2 * side] + snap[2 * side + 1];
+    odomTicks[side] = sum / 2;  // From the totals, so the halving never accumulates rounding
+    odomSpeedMmS[side] = (sum - lastSum[side]) * 0.5f * MM_PER_TICK * 1000.0f / (now - lastMs);
+    lastSum[side] = sum;
   }
-  for (int i = 0; i < 4; i++) last[i] = snap[i];
   lastMs = now;
   #ifdef DEBUG
     static uint8_t n = 0;
@@ -1767,6 +1766,14 @@ void encoderUpdate() {
 void loop() {
   // --- Skip all work in terminal states ---
   if (currentState == STATE_ERROR || currentState == STATE_EXIT_FOUND) return;
+
+  // --- Safety: expander lost mid-run ---
+  // motorSet() already cut that side's PWM; stop the other side too and say why.
+  // Checked here, not in motorSet(): enterErrorState() calls back into motorSet().
+  if (!expOk) {
+    enterErrorState("MCP23008 expander stopped answering (Wire1)");
+    return;
+  }
 
   // --- Safety: check battery voltage every iteration ---
   // If battery is low, checkBattery() enters ERROR_STATE and
