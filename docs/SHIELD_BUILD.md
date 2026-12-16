@@ -98,7 +98,7 @@ Cut out x 33.1–58.9 mm, y 10.5–27.9 mm, measured from that same corner. That
 **ENA/ENB pull-downs**
 - R5: (8, 14) to **D5**, the inner digital-row hole at (20, 19). R6: (8, 16) to **D6** at (19, 19).
 - GND ends: link (4, 16) → (4, 15) → (4, 14), then (4, 14) to the VBAT header's GND pin (5, 13).
-- The wires to D5/D6 cross the board on the solder side; keep them clear of the bus pins at cols 10–11.
+- The wires to D5/D6 have to cross the bus at cols 10–11 on the solder side. Use insulated wire, and don't let a bare end touch the bus pins.
 
 **Qwiic cable:** UNO socket to the pads at col 23. Use the standard colours: black GND, red 3V3, blue SDA, yellow SCL.
 
@@ -111,6 +111,7 @@ Cut out x 33.1–58.9 mm, y 10.5–27.9 mm, measured from that same corner. That
 3. **Continuity:** with the board unpowered, check:
    - bus +5V to UNO 5V;
    - bus GND to UNO GND;
-   - 3V3 is **not** shorted to 5V.
+   - 3V3 is **not** shorted to 5V;
+   - 3V3 is **not** shorted to GND. Check (4, 15) against (5, 15) in particular: the pull-down GND link sits in the hole next to R4's 3V3 lead.
 4. **Divider:** once powered, the A4 tap should read about R2 / (R1 + R2) of VBAT.
 5. **Firmware self-check:** flash the firmware. `setup()` enters the error state if the expander doesn't answer at 0x20. A boot that runs normally confirms the I²C wiring.
