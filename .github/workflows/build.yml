@@ -1,6 +1,6 @@
 name: Build
 
-# Compiles the sketch for the Arduino Mega 2560 on every PR and every push to
+# Compiles the sketch for the Arduino UNO R4 WiFi on every PR and every push to
 # main. This is the only mechanical check the project has -- there are no unit
 # tests, since the code is a single sketch that talks directly to hardware.
 
@@ -17,12 +17,12 @@ concurrency:
 
 jobs:
   compile:
-    name: Compile (Arduino Mega 2560)
+    name: Compile (Arduino UNO R4 WiFi)
     runs-on: ubuntu-latest
     permissions:
       contents: read
     env:
-      AVR_CORE_VERSION: 1.8.7
+      R4_CORE_VERSION: 1.5.3
       NEWPING_VERSION: 1.9.7
     steps:
       - name: Checkout repository
@@ -31,7 +31,7 @@ jobs:
       - name: Install arduino-cli
         uses: arduino/setup-arduino-cli@v2
 
-      # The AVR core is a ~200 MB download. Cache it against the pinned
+      # The board core is a large download. Cache it against the pinned
       # versions so a normal run only pays for the compile itself.
       - name: Cache Arduino cores and libraries
         uses: actions/cache@v4
@@ -39,12 +39,12 @@ jobs:
           path: |
             ~/.arduino15
             ~/Arduino/libraries
-          key: arduino-avr-${{ env.AVR_CORE_VERSION }}-newping-${{ env.NEWPING_VERSION }}
+          key: arduino-renesas-${{ env.R4_CORE_VERSION }}-newping-${{ env.NEWPING_VERSION }}
 
-      - name: Install AVR core and NewPing
+      - name: Install UNO R4 core and NewPing
         run: |
           arduino-cli core update-index
-          arduino-cli core install "arduino:avr@${AVR_CORE_VERSION}"
+          arduino-cli core install "arduino:renesas_uno@${R4_CORE_VERSION}"
           arduino-cli lib install "NewPing@${NEWPING_VERSION}"
 
       # Human-readable pass: compiler errors and warnings land in the run log.
@@ -53,7 +53,7 @@ jobs:
       - name: Compile sketch
         run: |
           arduino-cli compile \
-            --fqbn arduino:avr:mega \
+            --fqbn arduino:renesas_uno:unor4wifi \
             --warnings all \
             MazeRobot
 
@@ -62,11 +62,11 @@ jobs:
       - name: Collect size data
         run: |
           arduino-cli compile \
-            --fqbn arduino:avr:mega \
+            --fqbn arduino:renesas_uno:unor4wifi \
             --json \
             MazeRobot > compile.json
 
-      # The Mega has 8 KB of SRAM and the sketch keeps every buffer static, so
+      # The UNO R4 has 32 KB of SRAM and the sketch keeps every buffer static, so
       # a jump in the `data` segment is the failure mode worth watching. Put
       # both segments on the run summary instead of burying them in the log.
       - name: Report flash and SRAM usage
@@ -79,7 +79,7 @@ jobs:
           ]["executable_sections_size"]
           labels = {"text": "Flash (program storage)", "data": "SRAM (global variables)"}
 
-          print("### Size report -- Arduino Mega 2560\n")
+          print("### Size report -- Arduino UNO R4 WiFi\n")
           print("| Segment | Used | Max | Percent |")
           print("| --- | ---: | ---: | ---: |")
           for s in sections:

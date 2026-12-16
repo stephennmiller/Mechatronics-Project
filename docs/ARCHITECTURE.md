@@ -1,6 +1,6 @@
 # MazeRobot
 
-Autonomous maze-solving robot for Arduino Mega using IR and ultrasonic sensors with PID control.
+Autonomous maze-solving robot for Arduino UNO R4 WiFi using IR and ultrasonic sensors with PID control.
 
 ## State Machine
 
