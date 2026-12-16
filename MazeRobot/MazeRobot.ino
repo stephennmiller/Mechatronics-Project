@@ -658,6 +658,7 @@ void encIsrRR() { encCount[3] += sideDir[1]; }
 void (* const encIsrs[4])() = { encIsrLF, encIsrLR, encIsrRF, encIsrRR };
 
 int32_t odomTicks[NUM_MOTORS] = {0, 0};      // Signed ticks per side (mean of front and rear wheel)
+                                             // Rebuilt from encCount every window: don't write it; measure distance as the difference of two readings
 float odomSpeedMmS[NUM_MOTORS] = {0, 0};     // Signed speed per side, mm/s
 const float MM_PER_TICK = PI * WHEEL_DIAMETER_MM / ENC_SLOTS_PER_REV;
 
