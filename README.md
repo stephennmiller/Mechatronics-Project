@@ -42,8 +42,11 @@ This project implements a maze-solving robot using an Arduino UNO R4 WiFi. The r
 
 | Channel | Motors (wired in parallel) | PWM Pin | Direction Pins |
 | --------- | ------- | --------- | ---------------- |
-| A (OUT1/OUT2) | Left front + left rear | 5 | 7, 8 |
-| B (OUT3/OUT4) | Right front + right rear | 6 | 12, 13 |
+| A (OUT1/OUT2) | Left front + left rear | 5 | MCP23008 GP0, GP1 |
+| B (OUT3/OUT4) | Right front + right rear | 6 | MCP23008 GP2, GP3 |
+
+- IN1–IN4 come from an MCP23008 I/O expander on a proto shield, wired to the UNO's Qwiic socket (`Wire1`, 3.3 V, address 0x20: A0–A2 to GND, RESET to 3.3 V, 4.7 kΩ pull-ups on SDA/SCL, 100 nF across VDD/VSS). A 3.3 V high is above the L298's 2.3 V input threshold
+- If the expander does not answer at startup the robot goes straight to the error state
 
 - Connect the L298N's `VCC` to the battery pack positive terminal (through the power switch)
 - Connect the L298N's `GND` to common ground (shared with Arduino GND)
@@ -74,6 +77,19 @@ This project implements a maze-solving robot using an Arduino UNO R4 WiFi. The r
 - Power from Arduino 5V; GND to common ground
 - Mount at consistent height (~5-10 cm from ground) for reliable wall detection
 
+**Wheel Encoders (LM393 slot sensors, 20-slot disks):**
+
+| Wheel | Pin | IRQ channel |
+| ----- | --- | ----------- |
+| Left front | D8 | 9 |
+| Left rear | D12 | 5 |
+| Right front | D0 | 6 |
+| Right rear | A5 | 2 |
+
+- Power from 5V; `DO` to the pin above, `AO` unused
+- The interrupt pins come from the UNO R4 core 1.5.3 pin table (`variants/UNOWIFIR4/pinmux.inc`); Arduino's documentation lists only D2/D3. `setup()` enters the error state if any encoder pin is refused an interrupt
+- `encoderUpdate()` gives signed ticks (`odomTicks[]`) and speed in mm/s (`odomSpeedMmS[]`) per side every 100 ms. The disks give no direction, so the sign comes from the last motor command
+
 **Status display (no wiring):**
 
 The six status indicators are drawn on the UNO R4 WiFi's built-in 12x8 LED matrix as 2-column blocks, left to right:
@@ -87,7 +103,7 @@ The six status indicators are drawn on the UNO R4 WiFi's built-in 12x8 LED matri
 | 5 | Right | Following right wall |
 | 6 | Left | Following left wall |
 
-Pins D0 and D1 are free (USB serial on the R4 does not use them).
+D0 is a wheel encoder input; D1, D7 and D13 are free (USB serial on the R4 does not use D0/D1). The proto shield has a window over the LED matrix so the status blocks stay visible.
 
 **Battery Monitor:**
 

@@ -41,10 +41,13 @@
 //  DEPENDENCIES:
 //  - NewPing library (install via Arduino IDE Library Manager)
 //  - Arduino_LED_Matrix (bundled with the UNO R4 board package)
+//  - Wire (bundled): MCP23008 I/O expander on the Qwiic bus (Wire1)
 // ========================================================
 
 #include <NewPing.h>
 #include <Arduino_LED_Matrix.h>
+#include <Wire.h>
+#include <FspLinkIrq.h>   // getIrqIndexFromPin(): encoder interrupt self-check
 
 // Forward declarations to prevent Arduino auto-prototype errors.
 // The Arduino preprocessor generates function prototypes at the top
@@ -61,6 +64,7 @@ void pidReset(PIDController* pid);
 float pidCompute(PIDController* pid, float error);
 void motorInit(const Motor* m);
 void motorSet(const Motor* m, int speed);
+bool motorDir(const Motor* m, bool in1, bool in2);
 void motorBrake(const Motor* m);
 void timerStart(Timer* t, unsigned long durationMs);
 bool timerExpired(Timer* t);
@@ -108,7 +112,10 @@ bool checkStuck();
 // Change these ONLY when you physically rewire the robot.
 // Board: Arduino UNO R4 WiFi (5 V I/O). PWM-capable pins are
 // 3, 5, 6, 9, 10 and 11, so ENA/ENB must be on two of those.
-// Direction pins (IN1-IN4) can be any digital pin.
+// Direction pins (IN1-IN4) are on an MCP23008 I/O expander on the
+// proto shield, reached over the Qwiic socket (Wire1, 3.3 V).
+// That frees native pins with hardware interrupts for the wheel
+// encoders, which must count while loop() blocks on the ultrasonics.
 //
 // WIRING SUMMARY:
 //   One L298N drives both sides (skid-steer):
@@ -121,13 +128,28 @@ bool checkStuck();
 
 // L298N - Left Motors (Channel A)
 #define PIN_ENA  5    // Left Speed (PWM)
-#define PIN_IN1  7    // Left Direction 1
-#define PIN_IN2  8    // Left Direction 2
+#define EXP_IN1  0    // Left Direction 1  (MCP23008 GP0)
+#define EXP_IN2  1    // Left Direction 2  (MCP23008 GP1)
 
 // L298N - Right Motors (Channel B)
 #define PIN_ENB  6    // Right Speed (PWM)
-#define PIN_IN3  12   // Right Direction 1
-#define PIN_IN4  13   // Right Direction 2 (also drives the onboard "L" LED)
+#define EXP_IN3  2    // Right Direction 1 (MCP23008 GP2)
+#define EXP_IN4  3    // Right Direction 2 (MCP23008 GP3)
+
+// MCP23008 on the proto shield: A0-A2 tied to GND, powered from Qwiic 3.3 V.
+// A 3.3 V high is above the L298's 2.3 V input-high minimum.
+#define EXP_ADDR      0x20
+#define EXP_REG_IODIR 0x00
+#define EXP_REG_OLAT  0x0A
+
+// Wheel encoders (LM393 slot sensors, one per wheel, DO output).
+// Interrupt-capable pins per UNO R4 core 1.5.3 (variants/UNOWIFIR4/pinmux.inc),
+// each on its own IRQ channel: D8=9, D12=5, D0=6, A5=2. Arduino's docs list only
+// D2/D3; setup() checks the channels were really granted.
+#define PIN_ENC_LF  8    // Left front
+#define PIN_ENC_LR  12   // Left rear
+#define PIN_ENC_RF  0    // Right front (D0: Serial1 RX, unused; USB serial is separate)
+#define PIN_ENC_RR  A5   // Right rear
 
 // IR Sensors
 // Arranged in a line across the front of the robot, evenly spaced.
@@ -160,8 +182,7 @@ bool checkStuck();
 // Battery voltage sense (via voltage divider to keep within 0-5V)
 #define PIN_BATTERY    A4
 
-// Floating (unconnected) analog pin used as noise source for randomSeed()
-#define PIN_RANDOM_SEED A5
+// randomSeed() noise comes from the IR inputs (A5 is now an encoder).
 
 // =====================================================
 // SECTION 3: CALIBRATION CONSTANTS
@@ -170,6 +191,11 @@ bool checkStuck();
 
 // -- Motor Calibration --
 #define NUM_MOTORS            2   // Left side, right side (two motors each, wired in parallel)
+
+// -- Wheel Encoder Calibration --
+#define ENC_SLOTS_PER_REV    20   // Slots in the encoder disk (one RISING edge per slot)
+#define WHEEL_DIAMETER_MM  65.0   // TT motor wheel
+#define ENC_SPEED_WINDOW_MS 100   // Speed is averaged over this window
 #define BASE_SPEED          150   // Default forward PWM (0-255)
 #define SLOW_SPEED          100   // Tight-space PWM
 #define TURN_SPEED           75   // PWM during spin turns
@@ -384,7 +410,7 @@ float pidCompute(PIDController* pid, float error) {
 // Represents a single DC motor connected to one channel of an L298N
 // H-bridge driver. Each motor has:
 //   - enablePin: PWM output controlling speed (0-255)
-//   - in1Pin/in2Pin: direction control (see truth table below)
+//   - in1Bit/in2Bit: direction control on the MCP23008 (see truth table below)
 //   - trim: per-motor speed offset for physical calibration
 //
 // L298N DIRECTION TRUTH TABLE:
@@ -395,18 +421,53 @@ float pidCompute(PIDController* pid, float error) {
 //
 struct Motor {
   uint8_t enablePin;  // PWM pin for speed control
-  uint8_t in1Pin;     // Direction pin 1
-  uint8_t in2Pin;     // Direction pin 2
+  uint8_t in1Bit;     // Direction 1: MCP23008 GPIO bit
+  uint8_t in2Bit;     // Direction 2: MCP23008 GPIO bit
+  uint8_t side;       // 0 = left, 1 = right (index into sideDir[])
   int8_t trim;        // Speed offset (-30 to +30) to compensate for
                       // physical differences between motors. If robot
                       // drifts right, increase left motor trims.
 };
 
-// motorInit: Configure all three motor pins as outputs.
+// --- MCP23008 direction outputs ---
+// expOut shadows the output latch so each change is one I2C write,
+// and unchanged directions cost no bus traffic at all.
+uint8_t expOut = 0;
+bool expOk = false;
+int8_t sideDir[NUM_MOTORS] = {0, 0};  // Last commanded direction per side (+1/-1/0), for encoder sign
+
+bool expWriteReg(uint8_t reg, uint8_t val) {
+  Wire1.beginTransmission(EXP_ADDR);
+  Wire1.write(reg);
+  Wire1.write(val);
+  return Wire1.endTransmission() == 0;
+}
+
+// expInit: all outputs LOW (both sides coast), then GP0-GP7 as outputs.
+bool expInit() {
+  Wire1.begin();
+  Wire1.setClock(400000);
+  expOut = 0;
+  expOk = expWriteReg(EXP_REG_OLAT, expOut) && expWriteReg(EXP_REG_IODIR, 0x00);
+  return expOk;
+}
+
+// motorDir: set both direction bits of one motor with a single write.
+// Returns false if the expander did not acknowledge.
+bool motorDir(const Motor* m, bool in1, bool in2) {
+  uint8_t next = expOut;
+  next = in1 ? (next | (1 << m->in1Bit)) : (next & ~(1 << m->in1Bit));
+  next = in2 ? (next | (1 << m->in2Bit)) : (next & ~(1 << m->in2Bit));
+  if (next == expOut && expOk) return true;
+  expOk = expWriteReg(EXP_REG_OLAT, next);
+  if (expOk) expOut = next;
+  return expOk;
+}
+
+// motorInit: the PWM pin is native; direction bits live on the expander.
 void motorInit(const Motor* m) {
   pinMode(m->enablePin, OUTPUT);
-  pinMode(m->in1Pin, OUTPUT);
-  pinMode(m->in2Pin, OUTPUT);
+  analogWrite(m->enablePin, 0);
 }
 
 // motorSet: Set motor speed with a signed convention.
@@ -426,19 +487,22 @@ void motorSet(const Motor* m, int speed) {
     adjustedSpeed = 0;
   }
 
+  // If the expander misses a write the direction is unknown: cut PWM
+  // rather than drive with a stale direction.
+  bool ok;
   if (adjustedSpeed > 0) {
-    digitalWrite(m->in1Pin, HIGH);
-    digitalWrite(m->in2Pin, LOW);
-    analogWrite(m->enablePin, adjustedSpeed);
+    ok = motorDir(m, HIGH, LOW);
+    analogWrite(m->enablePin, ok ? adjustedSpeed : 0);
+    sideDir[m->side] = 1;
   } else if (adjustedSpeed < 0) {
-    digitalWrite(m->in1Pin, LOW);
-    digitalWrite(m->in2Pin, HIGH);
-    analogWrite(m->enablePin, -adjustedSpeed);  // analogWrite takes positive value
+    ok = motorDir(m, LOW, HIGH);
+    analogWrite(m->enablePin, ok ? -adjustedSpeed : 0);  // analogWrite takes positive value
+    sideDir[m->side] = -1;
   } else {
-    // Coast: both direction pins LOW, no PWM
-    digitalWrite(m->in1Pin, LOW);
-    digitalWrite(m->in2Pin, LOW);
+    // Coast: both direction bits LOW, no PWM
     analogWrite(m->enablePin, 0);
+    motorDir(m, LOW, LOW);
+    sideDir[m->side] = 0;
   }
 }
 
@@ -447,9 +511,8 @@ void motorSet(const Motor* m, int speed) {
 // terminals, creating electromagnetic braking. This stops the motor
 // much faster than coast (motorSet with 0), which just lets it spin down.
 void motorBrake(const Motor* m) {
-  digitalWrite(m->in1Pin, HIGH);
-  digitalWrite(m->in2Pin, HIGH);
-  analogWrite(m->enablePin, 255);
+  analogWrite(m->enablePin, motorDir(m, HIGH, HIGH) ? 255 : 0);
+  sideDir[m->side] = 0;
 }
 
 // --- Non-Blocking Timer ---
@@ -578,9 +641,25 @@ enum JunctionStrategy : uint8_t {
 // One L298N channel per side; each channel drives that side's
 // two motors in parallel (skid-steer).
 // The trim offsets come from the TRIM_* calibration constants.
-Motor motorL = { PIN_ENA, PIN_IN1, PIN_IN2, TRIM_LEFT };    // Left side
-Motor motorR = { PIN_ENB, PIN_IN3, PIN_IN4, TRIM_RIGHT };   // Right side
-Motor* allMotors[] = { &motorL, &motorR };                   // Array for batch ops
+Motor motorL = { PIN_ENA, EXP_IN1, EXP_IN2, 0, TRIM_LEFT };    // Left side
+Motor motorR = { PIN_ENB, EXP_IN3, EXP_IN4, 1, TRIM_RIGHT };   // Right side
+Motor* allMotors[] = { &motorL, &motorR };                      // Array for batch ops
+
+// --- Wheel encoders ---
+// ISRs only count edges. The slot disks give no direction, so
+// encoderUpdate() signs each side's ticks by its last commanded direction
+// (sideDir). Ticks while coasting after a stop are not counted.
+const uint8_t encPins[4] = { PIN_ENC_LF, PIN_ENC_LR, PIN_ENC_RF, PIN_ENC_RR };
+volatile uint32_t encCount[4] = {0, 0, 0, 0};
+void encIsrLF() { encCount[0]++; }
+void encIsrLR() { encCount[1]++; }
+void encIsrRF() { encCount[2]++; }
+void encIsrRR() { encCount[3]++; }
+void (* const encIsrs[4])() = { encIsrLF, encIsrLR, encIsrRF, encIsrRR };
+
+int32_t odomTicks[NUM_MOTORS] = {0, 0};      // Signed ticks per side (mean of front and rear wheel)
+float odomSpeedMmS[NUM_MOTORS] = {0, 0};     // Signed speed per side, mm/s
+const float MM_PER_TICK = PI * WHEEL_DIAMETER_MM / ENC_SLOTS_PER_REV;
 
 // --- Status display ---
 // The six status indicators are 2x4 blocks on the onboard LED matrix.
@@ -1583,16 +1662,32 @@ void setup() {
     DEBUG_PRINTLN("MazeRobot starting...");
   #endif
 
-  // Seed random number generator from floating analog pin (noise source).
+  // Seed random number generator from IR-reading noise (LSBs) and timing.
   // Needed by STRATEGY_RANDOM but cheap and harmless to always include.
-  randomSeed(analogRead(PIN_RANDOM_SEED));
+  randomSeed(irNoiseSeed());
 
-  // Initialize all motor pins (enable + 2 direction each)
+  // Initialize motor PWM pins, then the direction expander
   for (int i = 0; i < NUM_MOTORS; i++) motorInit(allMotors[i]);
 
   // Start the LED matrix with all six status indicators off
   matrix.begin();
   matrix.renderBitmap(ledFrame, 8, 12);
+
+  // Without the expander there is no motor direction: stop here.
+  if (!expInit()) {
+    enterErrorState("MCP23008 expander not found on Qwiic (Wire1)");
+    return;
+  }
+
+  // Wheel encoders: count RISING edges. Each pin must get its own IRQ channel.
+  for (int i = 0; i < 4; i++) {
+    pinMode(encPins[i], INPUT_PULLUP);
+    attachInterrupt(digitalPinToInterrupt(encPins[i]), encIsrs[i], RISING);
+    if (getIrqIndexFromPin(encPins[i]) < 0) {
+      enterErrorState("Encoder pin has no interrupt (check core version)");
+      return;
+    }
+  }
 
   // Turn on power LED (indicates robot is running) and
   // line mode LED (initial navigation mode)
@@ -1629,6 +1724,46 @@ void setup() {
   DEBUG_PRINTLN("Setup complete. Starting line following.");
 }
 
+// irNoiseSeed: fold the noisy low bits of the IR inputs and micros()
+// into a seed (replaces the floating-pin seed; A5 is now an encoder).
+unsigned long irNoiseSeed() {
+  const uint8_t irPins[4] = { PIN_IR1, PIN_IR2, PIN_IR3, PIN_IR4 };
+  unsigned long seed = micros();
+  for (int i = 0; i < 32; i++) {
+    seed = (seed << 1) ^ (seed >> 31) ^ (analogRead(irPins[i & 3]) & 0x3);
+  }
+  return seed;
+}
+
+// encoderUpdate: every ENC_SPEED_WINDOW_MS, turn new edge counts into
+// signed per-side ticks and speed. Each side is the mean of its two wheels.
+void encoderUpdate() {
+  static uint32_t last[4] = {0, 0, 0, 0};
+  static unsigned long lastMs = 0;
+  unsigned long now = millis();
+  if (now - lastMs < ENC_SPEED_WINDOW_MS) return;
+  uint32_t snap[4];
+  noInterrupts();
+  for (int i = 0; i < 4; i++) snap[i] = encCount[i];
+  interrupts();
+  for (int side = 0; side < NUM_MOTORS; side++) {
+    uint32_t d = (snap[2 * side] - last[2 * side]) + (snap[2 * side + 1] - last[2 * side + 1]);  // wraps safely
+    int32_t signedTicks = (int32_t)(d / 2) * sideDir[side];
+    odomTicks[side] += signedTicks;
+    odomSpeedMmS[side] = signedTicks * MM_PER_TICK * 1000.0 / (now - lastMs);
+  }
+  for (int i = 0; i < 4; i++) last[i] = snap[i];
+  lastMs = now;
+  #ifdef DEBUG
+    static uint8_t n = 0;
+    if (++n >= 5) {  // every ~500 ms
+      n = 0;
+      DEBUG_PRINTF("ODOM L %ld ticks %ld mm/s | R %ld ticks %ld mm/s\n",  // integers: no float printf needed
+                   (long)odomTicks[0], (long)odomSpeedMmS[0], (long)odomTicks[1], (long)odomSpeedMmS[1]);
+    }
+  #endif
+}
+
 void loop() {
   // --- Skip all work in terminal states ---
   if (currentState == STATE_ERROR || currentState == STATE_EXIT_FOUND) return;
@@ -1644,6 +1779,7 @@ void loop() {
   // can detect emergencies (e.g., unexpected obstacle) mid-maneuver.
   readIRSensors();
   readUltrasonicSensors();
+  encoderUpdate();
 
   // --- Safety: detect stuck condition ---
   // If max retries exceeded, checkStuck() enters ERROR_STATE and
