@@ -71,4 +71,6 @@ Any state → ERROR_STATE or EXIT_FOUND (terminal)
 - **Sensors:** 4x analog IR reflectance (A0-A3) for line detection, 3x HC-SR04 ultrasonic (front/left/right) for wall detection
 - **Status:** 6 indicators (power, error, line mode, wall mode, right wall, left wall) as blocks on the onboard LED matrix — `setLed(LED_*, on)`
 - **Battery monitor:** Voltage divider on A4
+- **Motor direction:** L298N IN1–IN4 come from an MCP23008 expander on the Qwiic bus (`Wire1`, 0x20); only ENA/ENB PWM are native pins
+- **Wheel encoders:** 4x LM393 slot sensors on interrupt pins D8, D12, D0, A5 (IRQ channels from the core 1.5.3 pin table, checked in `setup()`)
 - Full pin mapping is in Section 2 and `README.md`

@@ -8,12 +8,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [v2.0.0] - Unreleased
 
+### Added
+
+- Wheel encoders: four LM393 slot sensors counted by interrupts on D8, D12, D0 and A5 (IRQ channels from the UNO R4 core 1.5.3 pin table). `encoderUpdate()` fills `odomTicks[]` and `odomSpeedMmS[]` per side; `setup()` checks every encoder pin was granted an interrupt
+- MCP23008 I/O expander on the Qwiic bus (`Wire1`) drives L298N IN1–IN4. A direction write happens only when the bits change; if the expander stops acknowledging, the robot stops and enters the error state
+
 ### Changed
 
 - **Board: Arduino Mega 2560 → Arduino UNO R4 WiFi.** The UNO has 20 I/O pins, so the pin map in Section 2 is rewritten: motors PWM 5/6 + direction 7, 8, 12, 13; ultrasonics on 2/3, 4/9, 10/11; IR, battery and random seed unchanged on A0–A5
 - Motors: one L298N, each channel driving one side's two motors in parallel. `NUM_MOTORS` is 2, `motorL`/`motorR` replace the four per-motor structs, and `TRIM_LEFT`/`TRIM_RIGHT` replace the four per-motor trims. `driveTank()` keeps its signature
 - Status LEDs are drawn on the built-in 12x8 LED matrix: `setLed(LED_*, on)` replaces `digitalWrite(PIN_LED_*, …)`; the six external LEDs and resistors are no longer needed
 - CI compiles for `arduino:renesas_uno:unor4wifi` (core 1.5.3)
+- L298N direction pins move from D7, D8, D12, D13 to MCP23008 GP0–GP3, freeing native interrupt pins for the encoders
+- `randomSeed()` takes noise from the IR inputs instead of floating A5, which is now an encoder input
 
 ## [v1.4.1](https://github.com/stephennmiller/Mechatronics-Project/releases/tag/v1.4.1) - 2026-08-11 ([#38](https://github.com/stephennmiller/Mechatronics-Project/pull/38))
 

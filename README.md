@@ -32,9 +32,11 @@ This project implements a maze-solving robot using an Arduino UNO R4 WiFi. The r
 | 4 | IR reflectance sensors (analog) | Line detection | Mounted in a row across the front; detect black tape on light surface |
 | 3 | HC-SR04 ultrasonic sensors | Wall detection | Front, left, and right facing; 2-200 cm range |
 | 1 | 8V battery pack (e.g., 6xAA or 2S LiPo) | Power supply | Must supply enough current for 4 motors + logic |
-| 2 | Resistors for voltage divider | Battery monitoring | Scale 8V down to 0-5V for analog pin A4; e.g., 30k + 10k |
+| 2 | Resistors for voltage divider | Battery monitoring | Scale 8V down to 0-5V for analog pin A4; e.g., 30k + 10k; on the shield |
 | 1 | Robot chassis / frame | Structure | Must fit 4 motors, sensors, and the UNO R4 |
-| - | Jumper wires, breadboard, standoffs | Wiring | As needed for connections |
+| 1 | Arduino Proto Shield Rev3 + stacking headers | Carries the MCP23008, 5V/GND bus and battery divider | Build steps and hole map: [docs/SHIELD_BUILD.md](docs/SHIELD_BUILD.md) |
+| 1 | MCP23008-E/P (DIP-18) + 2× 4.7 kΩ + 100 nF | L298N direction pins over Qwiic | On the shield |
+| - | Dupont jumper wires, standoffs | Wiring | As needed for connections |
 
 ### Wiring Summary
 
@@ -42,15 +44,18 @@ This project implements a maze-solving robot using an Arduino UNO R4 WiFi. The r
 
 | Channel | Motors (wired in parallel) | PWM Pin | Direction Pins |
 | --------- | ------- | --------- | ---------------- |
-| A (OUT1/OUT2) | Left front + left rear | 5 | 7, 8 |
-| B (OUT3/OUT4) | Right front + right rear | 6 | 12, 13 |
+| A (OUT1/OUT2) | Left front + left rear | 5 | MCP23008 GP0, GP1 |
+| B (OUT3/OUT4) | Right front + right rear | 6 | MCP23008 GP2, GP3 |
+
+- IN1–IN4 come from an MCP23008 I/O expander on a proto shield, wired to the UNO's Qwiic socket (`Wire1`, 3.3 V, address 0x20: A0–A2 to GND, RESET to 3.3 V, 4.7 kΩ pull-ups on SDA/SCL, 100 nF across VDD/VSS). A 3.3 V high is above the L298's 2.3 V input threshold
+- If the expander does not answer at startup, or stops answering during a run, the robot stops and enters the error state
 
 - Connect the L298N's `VCC` to the battery pack positive terminal (through the power switch)
 - Connect the L298N's `GND` to common ground (shared with Arduino GND)
 - The L298N's `5V` output can power the Arduino's 5V pin when not on USB, or feed the UNO's `VIN` from the battery instead
 - Two TT motors per channel can draw ~2 A at stall, the L298N's per-channel limit — don't hold the robot stalled
 - The ENA/ENB jumpers must be **removed** — the PWM pins replace them
-- Fit a 10 kΩ pull-down from ENA to GND and from ENB to GND. While the UNO resets or takes an upload its pins float and the bootloader blinks D13 (IN4); the pull-downs keep both channels off until `setup()` drives the PWM pins
+- Fit a 10 kΩ pull-down from ENA to GND and from ENB to GND. While the UNO resets or takes an upload the PWM pins float, and the MCP23008 (RESET tied to 3.3 V) keeps driving the last direction; the pull-downs keep both channels off until `setup()` drives the PWM pins
 
 **IR Sensors:**
 
@@ -75,6 +80,19 @@ This project implements a maze-solving robot using an Arduino UNO R4 WiFi. The r
 - Power from Arduino 5V; GND to common ground
 - Mount at consistent height (~5-10 cm from ground) for reliable wall detection
 
+**Wheel Encoders (LM393 slot sensors, 20-slot disks):**
+
+| Wheel | Pin | IRQ channel |
+| ----- | --- | ----------- |
+| Left front | D8 | 9 |
+| Left rear | D12 | 5 |
+| Right front | D0 | 6 |
+| Right rear | A5 | 2 |
+
+- Power from 5V; `DO` to the pin above, `AO` unused
+- The interrupt pins come from the UNO R4 core 1.5.3 pin table (`variants/UNOWIFIR4/pinmux.inc`); Arduino's documentation lists only D2/D3. `setup()` enters the error state if any encoder pin is refused an interrupt
+- `encoderUpdate()` gives signed ticks (`odomTicks[]`) and speed in mm/s (`odomSpeedMmS[]`) per side every 100 ms. The disks give no direction, so each edge takes the sign of that side's motor command at that moment
+
 **Status display (no wiring):**
 
 The six status indicators are drawn on the UNO R4 WiFi's built-in 12x8 LED matrix as 2-column blocks, left to right:
@@ -88,11 +106,11 @@ The six status indicators are drawn on the UNO R4 WiFi's built-in 12x8 LED matri
 | 5 | Right | Following right wall |
 | 6 | Left | Following left wall |
 
-Pins D0 and D1 are free (USB serial on the R4 does not use them).
+D0 is a wheel encoder input; D1, D7 and D13 are free (USB serial on the R4 does not use D0/D1). The proto shield has a window over the LED matrix so the status blocks stay visible.
 
 **Battery Monitor:**
 
-- Voltage divider from battery positive to pin A4
+- Voltage divider from battery positive to pin A4 (on the shield; battery lead plugs into its VBAT/GND header)
 - Formula: `R2 / (R1 + R2)` must scale the max battery voltage to under 5V
 - Example: R1 = 30k, R2 = 10k → 8V * 10/(30+10) = 2V at pin (safe)
 - Update `VOLTAGE_SCALE` in Section 3 of `MazeRobot.ino` to match your resistors
