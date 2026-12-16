@@ -191,11 +191,6 @@ bool checkStuck();
 
 // -- Motor Calibration --
 #define NUM_MOTORS            2   // Left side, right side (two motors each, wired in parallel)
-
-// -- Wheel Encoder Calibration --
-#define ENC_SLOTS_PER_REV    20   // Slots in the encoder disk (one RISING edge per slot)
-#define WHEEL_DIAMETER_MM  65.0   // TT motor wheel
-#define ENC_SPEED_WINDOW_MS 100   // Speed is averaged over this window
 #define BASE_SPEED          150   // Default forward PWM (0-255)
 #define SLOW_SPEED          100   // Tight-space PWM
 #define TURN_SPEED           75   // PWM during spin turns
@@ -206,6 +201,15 @@ bool checkStuck();
 // If the robot drifts right, increase the left trim or decrease the right trim.
 #define TRIM_LEFT             0
 #define TRIM_RIGHT            0
+
+// -- Motor Direction Expander --
+#define EXP_I2C_HZ       400000   // MCP23008 clock on Wire1; drop to 100000 if long wires cause NACKs
+
+// -- Wheel Encoder Calibration --
+#define ENC_SLOTS_PER_REV    20   // Slots in the encoder disk (one RISING edge per slot)
+#define WHEEL_DIAMETER_MM  65.0   // TT motor wheel
+#define ENC_SPEED_WINDOW_MS 100   // Speed is averaged over this window
+#define ENC_DEBUG_MS        500   // Odometry debug print period
 
 // -- Turn Timing (ms) --
 // These depend on motor speed, wheel diameter, and track width.
@@ -446,7 +450,7 @@ bool expWriteReg(uint8_t reg, uint8_t val) {
 // expInit: all outputs LOW (both sides coast), then GP0-GP7 as outputs.
 bool expInit() {
   Wire1.begin();
-  Wire1.setClock(400000);
+  Wire1.setClock(EXP_I2C_HZ);
   expOut = 0;
   expOk = expWriteReg(EXP_REG_OLAT, expOut) && expWriteReg(EXP_REG_IODIR, 0x00);
   return expOk;
@@ -1755,9 +1759,9 @@ void encoderUpdate() {
   }
   lastMs = now;
   #ifdef DEBUG
-    static uint8_t n = 0;
-    if (++n >= 5) {  // every ~500 ms
-      n = 0;
+    static unsigned long lastOdomPrint = 0;
+    if (now - lastOdomPrint >= ENC_DEBUG_MS) {
+      lastOdomPrint = now;
       DEBUG_PRINTF("ODOM L %ld ticks %ld mm/s | R %ld ticks %ld mm/s\n",  // integers: no float printf needed
                    (long)odomTicks[0], (long)odomSpeedMmS[0], (long)odomTicks[1], (long)odomSpeedMmS[1]);
     }
