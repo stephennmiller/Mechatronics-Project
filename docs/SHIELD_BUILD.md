@@ -4,7 +4,8 @@ The shield sits on the UNO R4 WiFi. It carries:
 
 - the MCP23008 expander (L298N IN1–IN4);
 - the 5V/GND bus for every sensor;
-- the battery divider.
+- the battery divider;
+- the ENA/ENB pull-down resistors.
 
 It also passes every UNO pin up through stacking headers, so the harness plugs in on top.
 
@@ -41,6 +42,7 @@ Cut out x 33.1–58.9 mm, y 10.5–27.9 mm, measured from that same corner. That
 | Male header, 1×2 | 1 | VBAT/GND in |
 | Resistor 30 kΩ (R1), 10 kΩ (R2) | 1 each | Battery divider. Measure them and update `VOLTAGE_SCALE` |
 | Resistor 4.7 kΩ (R3, R4) | 2 | Qwiic SDA/SCL pull-ups to 3.3 V |
+| Resistor 10 kΩ (R5, R6) | 2 | ENA/ENB pull-downs: keep both motor channels off while the UNO resets |
 | Capacitor 100 nF (C1) | 1 | MCP23008 VDD decoupling |
 | Qwiic cable (JST-SH 4-pin, one end cut) | 1 | UNO Qwiic socket to the shield pads |
 | Kapton tape | | Under the board, over the DC jack and the ESP32 2×3 header |
@@ -58,6 +60,8 @@ Cut out x 33.1–58.9 mm, y 10.5–27.9 mm, measured from that same corner. That
 | R2 10 kΩ | col 12, rows 9–13 |
 | R3 4.7 kΩ (SDA) | row 17, cols 6–10 |
 | R4 4.7 kΩ (SCL) | row 15, cols 5–9 |
+| R5 10 kΩ (ENA pull-down) | row 14, cols 4–8 |
+| R6 10 kΩ (ENB pull-down) | row 16, cols 4–8 |
 | C1 100 nF | col 12, rows 15–16 |
 | Qwiic pads | col 23: GND (row 13), 3V3 (14), SDA (15), SCL (16) |
 
@@ -91,6 +95,11 @@ Cut out x 33.1–58.9 mm, y 10.5–27.9 mm, measured from that same corner. That
 - Bridge R1 bottom (12, 8) to R2 top (12, 9). This is the **tap**: run a wire from it to **A4**, the second analog-row hole at (24, 2).
 - R2 bottom (12, 13) to the bus GND (11, 13).
 
+**ENA/ENB pull-downs**
+- R5: (8, 14) to **D5**, the inner digital-row hole at (20, 19). R6: (8, 16) to **D6** at (19, 19).
+- GND ends: link (4, 16) → (4, 15) → (4, 14), then (4, 14) to the VBAT header's GND pin (5, 13).
+- The wires to D5/D6 have to cross the bus at cols 10–11 on the solder side. Use insulated wire, and don't let a bare end touch the bus pins.
+
 **Qwiic cable:** UNO socket to the pads at col 23. Use the standard colours: black GND, red 3V3, blue SDA, yellow SCL.
 
 ## 5. Fit and check
@@ -102,10 +111,7 @@ Cut out x 33.1–58.9 mm, y 10.5–27.9 mm, measured from that same corner. That
 3. **Continuity:** with the board unpowered, check:
    - bus +5V to UNO 5V;
    - bus GND to UNO GND;
-   - 3V3 is **not** shorted to 5V.
+   - 3V3 is **not** shorted to 5V;
+   - 3V3 is **not** shorted to GND. Check (4, 15) against (5, 15) in particular: the pull-down GND link sits in the hole next to R4's 3V3 lead.
 4. **Divider:** once powered, the A4 tap should read about R2 / (R1 + R2) of VBAT.
 5. **Firmware self-check:** flash the firmware. `setup()` enters the error state if the expander doesn't answer at 0x20. A boot that runs normally confirms the I²C wiring.
-
-## Not on this shield
-
-- **ENA/ENB 10 kΩ pull-downs:** fit them at the L298N (ENA to GND, ENB to GND), as the README says. The ENA/ENB wires run straight from the L298N to D5/D6.
