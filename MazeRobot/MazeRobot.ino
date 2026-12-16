@@ -177,7 +177,7 @@ bool checkStuck();
 #define LED_WALL   3   // ON during wall-following mode
 #define LED_RIGHT  4   // ON when following the right wall
 #define LED_LEFT   5   // ON when following the left wall
-#define NUM_LEDS   6
+#define NUM_STATUS_LEDS 6
 
 // Battery voltage sense (via voltage divider to keep within 0-5V)
 #define PIN_BATTERY    A4
@@ -665,11 +665,11 @@ const float MM_PER_TICK = PI * WHEEL_DIAMETER_MM / ENC_SLOTS_PER_REV;
 // The six status indicators are 2x4 blocks on the onboard LED matrix.
 ArduinoLEDMatrix matrix;
 uint8_t ledFrame[8][12];
-bool statusOn[NUM_LEDS];
+bool statusOn[NUM_STATUS_LEDS];
 
 // setLed: turn status indicator `led` (LED_*) on or off; redraws only on change.
 void setLed(uint8_t led, bool on) {
-  if (led >= NUM_LEDS || statusOn[led] == on) return;
+  if (led >= NUM_STATUS_LEDS || statusOn[led] == on) return;
   statusOn[led] = on;
   for (uint8_t r = 2; r < 6; r++) {
     ledFrame[r][2 * led] = on;

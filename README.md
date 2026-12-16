@@ -53,6 +53,7 @@ This project implements a maze-solving robot using an Arduino UNO R4 WiFi. The r
 - The L298N's `5V` output can power the Arduino's 5V pin when not on USB, or feed the UNO's `VIN` from the battery instead
 - Two TT motors per channel can draw ~2 A at stall, the L298N's per-channel limit — don't hold the robot stalled
 - The ENA/ENB jumpers must be **removed** — the PWM pins replace them
+- Fit a 10 kΩ pull-down from ENA to GND and from ENB to GND. While the UNO resets or takes an upload its pins float and the bootloader blinks D13 (IN4); the pull-downs keep both channels off until `setup()` drives the PWM pins
 
 **IR Sensors:**
 
