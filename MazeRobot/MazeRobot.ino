@@ -193,7 +193,7 @@ bool checkStuck();
 #define NUM_MOTORS            2   // Left side, right side (two motors each, wired in parallel)
 #define BASE_SPEED          150   // Default forward PWM (0-255)
 #define SLOW_SPEED          100   // Tight-space PWM
-#define TURN_SPEED          180   // PWM during spin turns (a 1 kg skid-steer needs ~160-240 to scrub round)
+#define TURN_SPEED          180   // PWM during spin turns (a 1 kg skid-steer needs ~110-240 to scrub round)
 #define BACKUP_SPEED        110   // PWM during reverse before turns (75 may not start on a low battery)
 #define LINE_MIN_SPEED      -50   // Min wheel speed in line PID (negative = reverse for sharp turns)
 
@@ -1138,7 +1138,7 @@ void followLine() {
     // the walled section.
     DEBUG_PRINTLN("Line lost!");
     lastPidOutput = 0;  // No PID active; avoid false saturation detection
-    driveTank(SLOW_SPEED / 2, SLOW_SPEED / 2);
+    driveTank(SLOW_SPEED, SLOW_SPEED);  // Half of SLOW_SPEED (50) may not start on a low battery
     return;
   }
 

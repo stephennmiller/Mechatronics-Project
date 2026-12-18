@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - `TURN_SPEED` 75 → 180 and `BACKUP_SPEED` 75 → 110. At 75 the four TT motors (through the L298N on 2S) give under half the torque a ~1 kg skid-steer needs to scrub round in a spin turn, and backing up may not start on a low battery. `TURN_90_DURATION` must be recalibrated on the floor
+- Line-lost creep in `followLine()` runs at `SLOW_SPEED` (100) instead of half of it (50), which may not start on a low battery
 
 ## [v2.0.0](https://github.com/stephennmiller/Mechatronics-Project/releases/tag/v2.0.0) - 2026-12-16 ([#39](https://github.com/stephennmiller/Mechatronics-Project/pull/39), [#40](https://github.com/stephennmiller/Mechatronics-Project/pull/40))
 
