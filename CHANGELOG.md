@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `docs/SHIELD_PCB_SPEC.md`: draft spec for a custom shield PCB to replace the hand-wired proto shield
+
 ### Changed
 
 - `TURN_SPEED` 75 → 180 and `BACKUP_SPEED` 75 → 110. At 75 the four TT motors (through the L298N on 2S) give under half the torque a ~1 kg skid-steer needs to scrub round in a spin turn, and backing up may not start on a low battery. `TURN_90_DURATION` must be recalibrated on the floor
