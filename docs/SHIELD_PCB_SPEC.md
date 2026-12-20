@@ -155,7 +155,7 @@ Silkscreen:
 
 **Before ordering**
 
-1. The schematic's netlist matches section 3 and Section 2 of `MazeRobot.ino`.
+1. The schematic's netlist matches section 3 of this spec and the pin assignments in `MazeRobot.ino` (its Section 2).
 2. Electrical and design-rule checks have no unexplained errors.
 3. Print the board 1:1 on paper. Check it against the real UNO (headers, window, jack) and the real connectors.
 4. Put the board in the robot's CAD model and check clearance to the top deck.
@@ -172,7 +172,8 @@ Silkscreen:
 ## 9. Confirm before drawing or ordering
 
 - [ ] **Module pin orders.** Read the silkscreen on your actual HC-SR04, IR, encoder and L298N boards. Sellers vary, and section 2 depends on it.
-- [ ] **The circuit works on a breadboard** with the current firmware.
+- [ ] **The circuit works on a breadboard** with the current firmware. Check whether the UNO's Qwiic bus already has pull-ups: with the board unpowered and no cable fitted, measure from SDA and SCL to 3V3. If it does, R3 and R4 sit in parallel with them, which is usually harmless, or can be left unfitted.
+- [ ] **All connectors fit** around the LED window, with plugs fitted (section 6).
 - [ ] **Jack and header heights** on the real UNO. The 1.1 mm jack clearance comes from the CAD model.
 - [ ] **UNO reset button** can still be reached with the shield on.
 - [ ] **Course rules** allow a custom board, and the deadline leaves time for a second order.
