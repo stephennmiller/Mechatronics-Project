@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Wheel-stall detection (signal 4 in `checkStuck()`): a side driven at `STALL_MIN_PWM` (120) or more with no encoder edge for `STALL_TIMEOUT_MS` (300 ms) triggers the back-up-and-turn recovery, so a stall no longer overloads the L298N for 3 s. It covers line following, wall following and spin turns
 - **Wiring:** C6, 100 nF from A4 to GND on the shield, filters motor noise off the battery reading
+- `docs/SHIELD_PCB_SPEC.md`: draft spec for a custom shield PCB to replace the hand-wired proto shield
 
 ### Changed
 
