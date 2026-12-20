@@ -265,7 +265,9 @@ enum USIndex : uint8_t { US_FRONT = 0, US_LEFT = 1, US_RIGHT = 2, NUM_US_SENSORS
 #define DIVIDER_R1          56000.0  // High-side resistor (ohms)
 #define DIVIDER_R2          10000.0  // Low-side resistor (ohms)
 #define BATT_VREF           1.43     // R4 internal reference (core AR_INTERNAL_VOLTAGE); spec ±5%: trim once against a meter
-#define BATT_SAMPLES        8        // A4 readings averaged per check
+#define BATT_SAMPLES        8        // A4 readings averaged in each battery read
+#define BATT_CHECK_MS       500      // Time between battery reads
+#define BATT_SETTLE_US      5        // Settle after switching the reference (same as the core uses)
 #define VOLTAGE_SCALE       (((DIVIDER_R1 + DIVIDER_R2) / DIVIDER_R2) * (BATT_VREF / 1023.0))
 static_assert(8.4 * DIVIDER_R2 / (DIVIDER_R1 + DIVIDER_R2) < BATT_VREF, "Divider puts a full 2S pack above BATT_VREF");
 #define VOLTAGE_THRESHOLD   6.8   // 3.4 V/cell: keeps VIN above the R4's 6 V minimum when a stall sags the pack
@@ -1496,7 +1498,7 @@ void enterErrorState(const char* message) {
 // both ADC units), so it goes back to AVCC (5 V) for the IR sensors after.
 float readBatteryRaw() {
   analogReference(AR_INTERNAL);
-  delayMicroseconds(5);            // same settle the core uses after this switch
+  delayMicroseconds(BATT_SETTLE_US);
   analogRead(PIN_BATTERY);         // discard: first conversion after reopening the ADC
   uint32_t sum = 0;
   for (uint8_t i = 0; i < BATT_SAMPLES; i++) sum += analogRead(PIN_BATTERY);
@@ -1506,8 +1508,9 @@ float readBatteryRaw() {
 
 // checkBattery: Read battery voltage and enter error state if too low.
 //
-// Called every loop() iteration; reads the battery every 500 ms. Returns false
-// (and enters error state) if voltage is below threshold. The main loop uses this as an early
+// Called every loop() iteration, but reads the battery only once per
+// BATT_CHECK_MS and returns true in between. Returns false (and enters error
+// state) if that read is below VOLTAGE_THRESHOLD. The main loop uses this as an early
 // exit: if (!checkBattery()) return;
 //
 // VOLTAGE DIVIDER MATH:
@@ -1520,9 +1523,9 @@ float readBatteryRaw() {
 bool checkBattery() {
   static unsigned long lastEvalTime = 0;
 
-  // Evaluate every 500ms (switching the reference twice per loop would be wasted work)
+  // Switching the reference twice per loop would be wasted work
   unsigned long now = millis();
-  if (now - lastEvalTime < 500) return true;
+  if (now - lastEvalTime < BATT_CHECK_MS) return true;
   lastEvalTime = now;
 
   float voltage = readBatteryRaw() * VOLTAGE_SCALE;
