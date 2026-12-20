@@ -10,10 +10,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Wheel-stall detection (signal 4 in `checkStuck()`): a side driven at `STALL_MIN_PWM` (120) or more with no encoder edge for `STALL_TIMEOUT_MS` (300 ms) triggers the back-up-and-turn recovery, so a stall no longer overloads the L298N for 3 s. It covers line following, wall following and spin turns
+- **Wiring:** C6, 100 nF from A4 to GND on the shield, filters motor noise off the battery reading
 - `docs/SHIELD_PCB_SPEC.md`: draft spec for a custom shield PCB to replace the hand-wired proto shield
 
 ### Changed
 
+- **Wiring: battery divider R1 30 kΩ → 56 kΩ.** Fit it together with this firmware. New firmware with 30 kΩ never sees a low pack; old firmware with 56 kΩ reads a full pack as about 5.1 V and goes to the error state
+- The battery is read against the R4's internal 1.43 V reference instead of the 5 V rail, which sags in a stall and made the pack read high. Trim `BATT_VREF` once against a meter, using the new `BATT` debug line
+- `VOLTAGE_THRESHOLD` 6.5 → 6.8 V (3.4 V per cell), to keep VIN above the R4's 6 V minimum when a stall sags the pack
 - `TURN_SPEED` 75 → 180 and `BACKUP_SPEED` 75 → 110. At 75 the four TT motors (through the L298N on 2S) give under half the torque a ~1 kg skid-steer needs to scrub round in a spin turn, and backing up may not start on a low battery. `TURN_90_DURATION` must be recalibrated on the floor
 - Line-lost creep in `followLine()` runs at `SLOW_SPEED` (100) instead of half of it (50), which may not start on a low battery
 

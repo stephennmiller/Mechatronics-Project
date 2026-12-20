@@ -179,7 +179,7 @@ bool checkStuck();
 #define LED_LEFT   5   // ON when following the left wall
 #define NUM_STATUS_LEDS 6
 
-// Battery voltage sense (via voltage divider to keep within 0-5V)
+// Battery voltage sense (divided to stay under the 1.43 V internal reference, see Section 3)
 #define PIN_BATTERY    A4
 
 // randomSeed() noise comes from the IR inputs (A5 is now an encoder).
@@ -259,11 +259,18 @@ enum USIndex : uint8_t { US_FRONT = 0, US_LEFT = 1, US_RIGHT = 2, NUM_US_SENSORS
 
 // -- Battery --
 // Voltage divider: V_battery * R2/(R1+R2) = V_pin
+// Read against the internal reference (not the 5 V rail, which sags in a stall),
+// so the divider keeps a full pack (8.4 V -> 1.27 V) under BATT_VREF.
 // Adjust DIVIDER_R1 and DIVIDER_R2 to match YOUR resistor values.
-#define DIVIDER_R1          30000.0  // High-side resistor (ohms)
+#define DIVIDER_R1          56000.0  // High-side resistor (ohms)
 #define DIVIDER_R2          10000.0  // Low-side resistor (ohms)
-#define VOLTAGE_SCALE       (((DIVIDER_R1 + DIVIDER_R2) / DIVIDER_R2) * (5.0 / 1023.0))
-#define VOLTAGE_THRESHOLD   6.5
+#define BATT_VREF           1.43     // R4 internal reference (core AR_INTERNAL_VOLTAGE); spec ±5%: trim once against a meter
+#define BATT_SAMPLES        8        // A4 readings averaged in each battery read
+#define BATT_CHECK_MS       500      // Time between battery reads
+#define BATT_SETTLE_US      5        // Settle after switching the reference (same as the core uses)
+#define VOLTAGE_SCALE       (((DIVIDER_R1 + DIVIDER_R2) / DIVIDER_R2) * (BATT_VREF / 1023.0))
+static_assert(8.4 * DIVIDER_R2 / (DIVIDER_R1 + DIVIDER_R2) < BATT_VREF, "Divider puts a full 2S pack above BATT_VREF");
+#define VOLTAGE_THRESHOLD   6.8   // 3.4 V/cell: keeps VIN above the R4's 6 V minimum when a stall sags the pack
 
 // -- Ultrasonic Filtering --
 #define US_ALPHA            0.3   // EMA smoothing factor (0-1, higher = less smoothing)
@@ -281,6 +288,15 @@ enum USIndex : uint8_t { US_FRONT = 0, US_LEFT = 1, US_RIGHT = 2, NUM_US_SENSORS
                                       // this window resets counter to 1
 #define STUCK_PID_THRESHOLD  10.0     // PID output within this of ±255 = saturated
 #define TURN_TIMEOUT_MS      2000     // Turn exceeding this duration = stuck
+// Wheel stall: a side driven at >= STALL_MIN_PWM with no encoder edge for
+// STALL_TIMEOUT_MS is stalled. Two stalled TT motors pull 2-3 A through one
+// L298N channel (rated 2 A), so this trips well before the 3 s stagnation check.
+// Below STALL_MIN_PWM a stalled channel averages under ~1 A, so slower driving
+// is not checked. That leaves out backing up (BACKUP_SPEED, 200 ms) but includes
+// spin turns (TURN_SPEED). A turn shorter than STALL_TIMEOUT_MS can end before
+// its stall is caught; the follow state after it then times the stall afresh.
+#define STALL_MIN_PWM         120     // Only check sides commanded at least this hard
+#define STALL_TIMEOUT_MS      300     // ~20 edges expected per side at BASE_SPEED
 
 // -- Junction Strategy --
 // See Section 6 (junctionStrategy) for maze-solving algorithm selection.
@@ -439,6 +455,7 @@ struct Motor {
 uint8_t expOut = 0;
 bool expOk = false;
 volatile int8_t sideDir[NUM_MOTORS] = {0, 0};  // Last commanded direction per side (+1/-1/0); read by the encoder ISRs
+uint8_t sidePwm[NUM_MOTORS] = {0, 0};          // PWM actually written per side; read by the stall check
 
 bool expWriteReg(uint8_t reg, uint8_t val) {
   Wire1.beginTransmission(EXP_ADDR);
@@ -497,15 +514,18 @@ void motorSet(const Motor* m, int speed) {
   if (adjustedSpeed > 0) {
     ok = motorDir(m, HIGH, LOW);
     analogWrite(m->enablePin, ok ? adjustedSpeed : 0);
+    sidePwm[m->side] = ok ? adjustedSpeed : 0;
     sideDir[m->side] = 1;
   } else if (adjustedSpeed < 0) {
     ok = motorDir(m, LOW, HIGH);
     analogWrite(m->enablePin, ok ? -adjustedSpeed : 0);  // analogWrite takes positive value
+    sidePwm[m->side] = ok ? -adjustedSpeed : 0;
     sideDir[m->side] = -1;
   } else {
     // Coast: both direction bits LOW, no PWM
     analogWrite(m->enablePin, 0);
     motorDir(m, LOW, LOW);
+    sidePwm[m->side] = 0;
     sideDir[m->side] = 0;
   }
 }
@@ -516,6 +536,7 @@ void motorSet(const Motor* m, int speed) {
 // much faster than coast (motorSet with 0), which just lets it spin down.
 void motorBrake(const Motor* m) {
   analogWrite(m->enablePin, motorDir(m, HIGH, HIGH) ? 255 : 0);
+  sidePwm[m->side] = 0;   // Shorted brake: no supply current to stall
   sideDir[m->side] = 0;
 }
 
@@ -655,10 +676,11 @@ Motor* allMotors[] = { &motorL, &motorR };                      // Array for bat
 // signed correctly. Ticks while coasting after a stop (sideDir 0) are not counted.
 const uint8_t encPins[4] = { PIN_ENC_LF, PIN_ENC_LR, PIN_ENC_RF, PIN_ENC_RR };
 volatile int32_t encCount[4] = {0, 0, 0, 0};  // Signed running total per wheel
-void encIsrLF() { encCount[0] += sideDir[0]; }
-void encIsrLR() { encCount[1] += sideDir[0]; }
-void encIsrRF() { encCount[2] += sideDir[1]; }
-void encIsrRR() { encCount[3] += sideDir[1]; }
+volatile uint16_t encEdges[NUM_MOTORS] = {0, 0};  // Unsigned edge count per side, for the stall check (wraps; only change matters)
+void encIsrLF() { encCount[0] += sideDir[0]; encEdges[0]++; }
+void encIsrLR() { encCount[1] += sideDir[0]; encEdges[0]++; }
+void encIsrRF() { encCount[2] += sideDir[1]; encEdges[1]++; }
+void encIsrRR() { encCount[3] += sideDir[1]; encEdges[1]++; }
 void (* const encIsrs[4])() = { encIsrLF, encIsrLR, encIsrRF, encIsrRR };
 
 int32_t odomTicks[NUM_MOTORS] = {0, 0};      // Signed ticks per side (mean of front and rear wheel)
@@ -761,7 +783,7 @@ int wallTransitionCounter = 0; // Debounce counter for line->wall transition
 //   leftSpeed/rightSpeed: -255 (full reverse) to +255 (full forward)
 //   Examples:
 //     driveTank(150, 150)   -> drive straight forward
-//     driveTank(-75, 75)    -> spin left in place
+//     driveTank(-180, 180)  -> spin left in place
 //     driveTank(100, 50)    -> gentle right curve
 //     driveTank(-100, -100) -> drive straight backward
 void driveTank(int leftSpeed, int rightSpeed) {
@@ -1433,12 +1455,12 @@ void victoryBlink() {
 //
 // BATTERY MONITORING:
 //   The battery voltage is read through a voltage divider on A4.
-//   If it drops below VOLTAGE_THRESHOLD (6.5V for an 8V pack),
+//   If it drops below VOLTAGE_THRESHOLD (6.8V for a 2S 7.4V pack),
 //   the robot enters ERROR_STATE to prevent erratic behavior
 //   from low-voltage motor driving or brownout resets.
 //
-//   IMPORTANT: The VOLTAGE_SCALE constant MUST be calibrated for
-//   your specific voltage divider resistors. See Section 3.
+//   IMPORTANT: DIVIDER_R1/R2 MUST match the resistors fitted, and
+//   BATT_VREF should be trimmed once against a meter. See Section 3.
 //
 // ERROR STATE:
 //   Currently a terminal state (requires hardware reset). The error
@@ -1452,6 +1474,8 @@ void victoryBlink() {
 //   the robot is assumed stuck. Recovery uses startBackupAndTurn()
 //   with alternating turn directions. After STUCK_MAX_RETRIES
 //   within STUCK_COOLDOWN_MS, escalates to ERROR_STATE.
+//   PID saturation, turn timeout and wheel stall (encoders) also count
+//   as stuck; see checkStuck().
 // =====================================================
 
 // enterErrorState: Safely stop the robot and indicate an error.
@@ -1469,42 +1493,70 @@ void enterErrorState(const char* message) {
   DEBUG_PRINTLN(message);
 }
 
+// readBatteryRaw: average of BATT_SAMPLES A4 readings against the internal
+// reference. The reference is shared by every analog pin (the core reopens
+// both ADC units), so it goes back to AVCC (5 V) for the IR sensors after.
+float readBatteryRaw() {
+  analogReference(AR_INTERNAL);
+  delayMicroseconds(BATT_SETTLE_US);
+  analogRead(PIN_BATTERY);         // discard: first conversion after reopening the ADC
+  uint32_t sum = 0;
+  for (uint8_t i = 0; i < BATT_SAMPLES; i++) sum += analogRead(PIN_BATTERY);
+  analogReference(AR_DEFAULT);
+  return (float)sum / BATT_SAMPLES;
+}
+
 // checkBattery: Read battery voltage and enter error state if too low.
 //
-// Called every loop() iteration. Returns false (and enters error state)
-// if voltage is below threshold. The main loop uses this as an early
+// Called every loop() iteration, but reads the battery only once per
+// BATT_CHECK_MS and returns true in between. Returns false (and enters error
+// state) if that read is below VOLTAGE_THRESHOLD. The main loop uses this as an early
 // exit: if (!checkBattery()) return;
 //
 // VOLTAGE DIVIDER MATH:
-//   The Arduino ADC reads 0-5V mapped to 0-1023.
+//   The ADC reads 0-BATT_VREF (internal 1.43 V reference) mapped to 0-1023.
 //   A voltage divider with R1 (high side) and R2 (low side) scales:
 //     V_pin = V_battery * R2 / (R1 + R2)
 //   To recover V_battery from the ADC reading:
-//     V_battery = raw * (5.0 / 1023.0) * (R1 + R2) / R2
+//     V_battery = raw * (BATT_VREF / 1023.0) * (R1 + R2) / R2
 //   This combined factor is VOLTAGE_SCALE (see Section 3).
 bool checkBattery() {
-  static unsigned long accumulator = 0;
-  static uint16_t sampleCount = 0;
   static unsigned long lastEvalTime = 0;
 
-  accumulator += analogRead(PIN_BATTERY);
-  sampleCount++;
-
-  // Evaluate every 500ms
+  // Switching the reference twice per loop would be wasted work
   unsigned long now = millis();
-  if (now - lastEvalTime < 500) return true;
+  if (now - lastEvalTime < BATT_CHECK_MS) return true;
   lastEvalTime = now;
 
-  float avgRaw = (float)accumulator / sampleCount;
-  accumulator = 0;
-  sampleCount = 0;
-
-  float voltage = avgRaw * VOLTAGE_SCALE;
+  float voltage = readBatteryRaw() * VOLTAGE_SCALE;
+  DEBUG_PRINTF("BATT %d mV\n", (int)(voltage * 1000));  // Compare with a meter to trim BATT_VREF
   if (voltage < VOLTAGE_THRESHOLD) {
     enterErrorState("Battery voltage below threshold");
     return false;
   }
   return true;
+}
+
+// wheelStalled: true if either side has been driven at >= STALL_MIN_PWM with
+// no encoder edge for STALL_TIMEOUT_MS. Call every loop so the quiet timer
+// restarts whenever a side is slowed, stopped or its wheels move.
+bool wheelStalled() {
+  static uint16_t lastEdges[NUM_MOTORS];
+  static unsigned long quietSince[NUM_MOTORS];
+  static bool primed = false;
+  unsigned long now = millis();
+  bool stalled = false;
+  for (uint8_t side = 0; side < NUM_MOTORS; side++) {
+    uint16_t edges = encEdges[side];  // 16-bit read is atomic on the RA4M1
+    if (!primed || sidePwm[side] < STALL_MIN_PWM || edges != lastEdges[side]) {
+      lastEdges[side] = edges;
+      quietSince[side] = now;
+    } else if (now - quietSince[side] >= STALL_TIMEOUT_MS) {
+      stalled = true;
+    }
+  }
+  primed = true;
+  return stalled;
 }
 
 // checkStuck: Detect if the robot is stuck and attempt recovery.
@@ -1513,7 +1565,7 @@ bool checkBattery() {
 // if stuck recovery has escalated to error state. Returns true
 // otherwise (including during active recovery maneuvers).
 //
-// Three independent stuck signals:
+// Four independent stuck signals:
 //   1. Ultrasonic stagnation — no distFiltered[] sensor changes by
 //      > STUCK_DIST_THRESHOLD for STUCK_TIMEOUT_MS during
 //      LINE_FOLLOWING or WALL_FOLLOWING.
@@ -1522,6 +1574,9 @@ bool checkBattery() {
 //      Reset when ultrasonic movement is detected.
 //   3. Turn timeout — STATE_TURNING exceeds TURN_TIMEOUT_MS,
 //      indicating the robot cannot physically complete the rotation.
+//   4. Wheel stall — a side driven at >= STALL_MIN_PWM sees no encoder
+//      edge for STALL_TIMEOUT_MS, while following or turning
+//      (protects the L298N; see wheelStalled()).
 //
 // Any signal triggers recovery via startBackupAndTurn() with
 // alternating direction. After STUCK_MAX_RETRIES within
@@ -1537,13 +1592,15 @@ bool checkStuck() {
   unsigned long now = millis();
   bool stuckDetected = false;
   RobotState resumeState = currentState;
+  bool stalled = wheelStalled();  // Every call, so its timer tracks all states
 
-  // --- Signal 3: Turn timeout ---
+  // --- Signals 3 & 4: Turn timeout, wheel stall in a turn ---
   // Active during STATE_TURNING. If the turn has been running longer
-  // than TURN_TIMEOUT_MS, the robot is physically unable to rotate.
+  // than TURN_TIMEOUT_MS, or a side has stalled, the robot is physically
+  // unable to rotate.
   if (currentState == STATE_TURNING) {
-    if (stateTimer.running &&
-        (now - stateTimer.startTime > TURN_TIMEOUT_MS)) {
+    if (stalled || (stateTimer.running &&
+        (now - stateTimer.startTime > TURN_TIMEOUT_MS))) {
       stuckDetected = true;
       resumeState = returnState;  // Resume the state the turn was returning to
     } else {
@@ -1552,7 +1609,7 @@ bool checkStuck() {
     }
   }
 
-  // --- Signals 1 & 2: Ultrasonic stagnation + PID saturation ---
+  // --- Signals 1, 2 & 4: Ultrasonic stagnation, PID saturation, wheel stall ---
   // Active during LINE_FOLLOWING and WALL_FOLLOWING only.
   if (!stuckDetected) {
     bool shouldCheck = (currentState == STATE_LINE_FOLLOWING ||
@@ -1573,6 +1630,12 @@ bool checkStuck() {
       return true;
     }
 
+    // Signal 4: wheel stall. Checked before ultrasonic movement, because
+    // HC-SR04 noise near a wall can look like movement while the wheels are stopped.
+    if (stalled) {
+      stuckDetected = true;
+    }
+
     // Check if any ultrasonic sensor has changed meaningfully.
     // Skip sensors where both snapshot and current reading are beyond
     // WALL_FAR_THRESH — HC-SR04 noise at long range (3-4 cm) exceeds
@@ -1588,7 +1651,7 @@ bool checkStuck() {
       }
     }
 
-    if (hasMoved) {
+    if (hasMoved && !stuckDetected) {
       for (uint8_t i = 0; i < NUM_US_SENSORS; i++) snapDist[i] = distFiltered[i];
       snapTime = now;
       pidSatTime = 0;  // Movement detected — reset PID saturation timer
@@ -1614,6 +1677,7 @@ bool checkStuck() {
   }
 
   // === STUCK DETECTED ===
+  if (stalled) { DEBUG_PRINTF("STALL L pwm %d R pwm %d\n", sidePwm[0], sidePwm[1]); }
   if (lastRecoveryTime > 0 && (now - lastRecoveryTime < STUCK_COOLDOWN_MS)) {
     stuckRetryCount++;
   } else {

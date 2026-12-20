@@ -80,21 +80,21 @@ Through-hole except J15. Reference names match the project schematic.
 | Ref | Value | Purpose |
 |---|---|---|
 | IC1 | MCP23008-E/P, DIP-18 | Direction pins, address 0x20 |
-| R1 | **30 kΩ**, 1 % | Divider, high side (see below) |
+| R1 | **56 kΩ**, 1 % | Divider, high side (see below) |
 | R2 | 10 kΩ, 1 % | Divider, low side |
 | R3, R4 | 4.7 kΩ | SDA, SCL pull-ups to 3V3_QWIIC |
 | R5, R6 | 10 kΩ | ENA, ENB pull-downs, keep the motors off while the UNO resets |
 | C1 | 100 nF ceramic | IC1 decoupling, within 5 mm of VDD |
 | C6 | 100 nF ceramic | A4 to GND filter, close to the A4 pin |
 
-**R1 must match the firmware.** The sketch in this repo uses 30 kΩ with the ADC's 5 V reference. The CAD schematic shows 56 kΩ, which needs battery code that isn't in this repo.
+**R1 must match the firmware.** The sketch in this repo uses 56 kΩ with the R4's internal 1.43 V reference, as the CAD schematic does. Firmware up to v2.0.0 used 30 kΩ with the ADC's 5 V reference.
 
-| Full pack, 8.4 V | Firmware in this repo | Firmware with the 1.43 V internal reference |
+| Full pack, 8.4 V | Firmware up to v2.0.0 (5 V reference) | Firmware in this repo (1.43 V internal reference) |
 |---|---|---|
 | R1 = 30 kΩ | Reads 8.4 V, correct | Stuck at about 9.4 V, so a low pack is never detected |
 | R1 = 56 kΩ | Reads 5.1 V, goes straight to the error state | Reads 8.4 V, correct |
 
-The footprint is the same for both, so a later change is one resistor. Change R1 and the firmware together.
+The footprint is the same for both. Change R1 and the firmware together.
 
 ## 5. Board outline and UNO headers
 
@@ -164,7 +164,7 @@ Silkscreen:
 
 1. Unpowered and off the UNO, check that none of +5V, 3V3_QWIIC, VBAT and GND is shorted to another.
 2. On the UNO with nothing else plugged in, power from USB. Check +5V on pin 1 and GND on the right pin of J1–J11, and 3.3 V at IC1 VDD. The firmware shows its low-battery error on USB alone, because A4 reads 0 V. That is expected.
-3. Connect the battery at J14 with the wheels off the ground. A4 should read a quarter of the battery voltage.
+3. Connect the battery at J14 with the wheels off the ground. A4 should read about 0.15 of the battery voltage, or 1.27 V at 8.4 V.
 4. Boot the firmware. No error state means the MCP23008 answered, the encoder interrupts were granted and the battery reads above the cutoff.
 5. Hold the UNO in reset. The motors must stay off.
 6. Plug in one sensor at a time and check it in the serial debug output. Then check each motor side's direction.
