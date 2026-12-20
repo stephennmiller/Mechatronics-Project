@@ -34,19 +34,20 @@ stateDiagram-v2
 
 Each iteration of `loop()` follows these steps:
 
-1. **Check battery** -- read the voltage divider on A4 and enter `ERROR_STATE` if the average reading falls below `VOLTAGE_THRESHOLD`.
+1. **Check battery** -- every 500 ms, read the voltage divider on A4 against the internal 1.43 V reference and enter `ERROR_STATE` if the average of 8 samples falls below `VOLTAGE_THRESHOLD`.
 2. **Read all sensors** -- sample the 4 IR reflectance sensors (`readIRSensors()`) and one ultrasonic sensor per cycle with EMA filtering (`readUltrasonicSensors()`).
-3. **Check stuck** -- if in `LINE_FOLLOWING` or `WALL_FOLLOWING`, compare current filtered distances against a stored snapshot. If nothing has changed by more than 2.0 cm for 3000 ms, trigger recovery or escalate to `ERROR_STATE`.
+3. **Check stuck** -- if in `LINE_FOLLOWING` or `WALL_FOLLOWING`, compare current filtered distances against a stored snapshot. If nothing has changed by more than 2.0 cm for 3000 ms, trigger recovery or escalate to `ERROR_STATE`. A wheel stall or an overlong turn triggers the same recovery.
 4. **Execute current state's logic** -- a `switch` on `currentState` dispatches to the appropriate handler (e.g., `followLine()`, `followWall()`, timer checks).
 5. **State logic may change `currentState`** -- any handler can set `currentState` to a new value, which takes effect on the next iteration.
 
 ## Stuck Detection & Recovery
 
-The stuck-detection watchdog monitors the robot using three independent signals:
+The stuck-detection watchdog monitors the robot using four independent signals:
 
 1. **Ultrasonic stagnation** -- during `LINE_FOLLOWING` and `WALL_FOLLOWING`, a snapshot of the `distFiltered[]` array is captured at watchdog start and whenever the robot re-enters a monitored state from a non-monitored state (e.g. returning to `WALL_FOLLOWING` after a turn). Each loop iteration, the watchdog compares current filtered distances against the snapshot. If no sensor value has changed by more than 2.0 cm for a continuous 3000 ms window, the robot is declared stuck.
 2. **PID-output saturation** -- during `LINE_FOLLOWING` and `WALL_FOLLOWING`, the watchdog tracks how long the PID control output stays within `STUCK_PID_THRESHOLD` of its +/- limit. Sustained saturation for 3000 ms indicates the robot is pushing against an obstacle it cannot overcome. The saturation timer resets whenever ultrasonic movement is detected.
 3. **Turn timeout** -- during `STATE_TURNING`, if a turn exceeds `TURN_TIMEOUT_MS` the robot is assumed physically unable to complete the rotation.
+4. **Wheel stall** -- during `LINE_FOLLOWING`, `WALL_FOLLOWING` and `STATE_TURNING`, a side driven at `STALL_MIN_PWM` (120) or more with no encoder edge for `STALL_TIMEOUT_MS` (300 ms) is stalled. This protects the L298N, which a stalled pair of motors overloads. Backing up runs below `STALL_MIN_PWM` and is not checked.
 
 Recovery is handled by `startBackupAndTurn()`. The turn direction alternates with each retry: odd-numbered retries turn left, even-numbered retries turn right. This prevents the robot from repeating the same failed escape path. A retry counter tracks the number of recovery attempts within a 5000 ms cooldown window.
 

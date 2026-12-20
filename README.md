@@ -31,8 +31,8 @@ This project implements a maze-solving robot using an Arduino UNO R4 WiFi. The r
 | 1 | L298N dual H-bridge motor driver | Motor control | Channel A drives both left motors in parallel, channel B both right motors |
 | 4 | IR reflectance sensors (analog) | Line detection | Mounted in a row across the front; detect black tape on light surface |
 | 3 | HC-SR04 ultrasonic sensors | Wall detection | Front, left, and right facing; 2-200 cm range |
-| 1 | 8V battery pack (e.g., 6xAA or 2S LiPo) | Power supply | Must supply enough current for 4 motors + logic |
-| 2 | Resistors for voltage divider | Battery monitoring | Scale 8V down to 0-5V for analog pin A4; e.g., 30k + 10k; on the shield |
+| 1 | 8V battery pack (e.g., 6xAA or 2S LiPo) | Power supply | Must supply enough current for 4 motors + logic; the battery monitor reads up to 9.4 V |
+| 2 | Resistors for voltage divider, 56k + 10k | Battery monitoring | Scale the pack down to under 1.43 V for analog pin A4; on the shield, with 100 nF from A4 to GND |
 | 1 | Robot chassis / frame | Structure | Must fit 4 motors, sensors, and the UNO R4 |
 | 1 | Arduino Proto Shield Rev3 + stacking headers | Carries the MCP23008, 5V/GND bus, battery divider and ENA/ENB pull-downs | Build steps and hole map: [docs/SHIELD_BUILD.md](docs/SHIELD_BUILD.md) |
 | 1 | MCP23008-E/P (DIP-18) + 2× 4.7 kΩ + 100 nF | L298N direction pins over Qwiic | On the shield |
@@ -53,7 +53,7 @@ This project implements a maze-solving robot using an Arduino UNO R4 WiFi. The r
 - Connect the L298N's `VCC` to the battery pack positive terminal (through the power switch)
 - Connect the L298N's `GND` to common ground (shared with Arduino GND)
 - The L298N's `5V` output can power the Arduino's 5V pin when not on USB, or feed the UNO's `VIN` from the battery instead
-- Two TT motors per channel can draw ~2 A at stall, the L298N's per-channel limit — don't hold the robot stalled
+- Two TT motors per channel can draw ~2 A at stall, the L298N's per-channel limit. The firmware backs off when a side driven at `STALL_MIN_PWM` or more has no encoder edges for `STALL_TIMEOUT_MS`; slower stalls are not caught, so don't hold the robot stalled
 - The ENA/ENB jumpers must be **removed** — the PWM pins replace them
 - 10 kΩ pull-downs from D5 (ENA) and D6 (ENB) to GND sit on the proto shield ([docs/SHIELD_BUILD.md](docs/SHIELD_BUILD.md)). While the UNO resets or takes an upload the PWM pins float, and the MCP23008 (RESET tied to 3.3 V) keeps driving the last direction; the pull-downs keep both channels off until `setup()` drives the PWM pins
 
@@ -111,9 +111,11 @@ D0 is a wheel encoder input; D1, D7 and D13 are free (USB serial on the R4 does 
 **Battery Monitor:**
 
 - Voltage divider from battery positive to pin A4 (on the shield; battery lead plugs into its VBAT/GND header)
-- Formula: `R2 / (R1 + R2)` must scale the max battery voltage to under 5V
-- Example: R1 = 30k, R2 = 10k → 8V * 10/(30+10) = 2V at pin (safe)
-- Update `VOLTAGE_SCALE` in Section 3 of `MazeRobot.ino` to match your resistors
+- Formula: `R2 / (R1 + R2)` must scale the max battery voltage to under 1.43 V, the UNO R4's internal reference. A4 is read against that reference, not the 5 V rail, which sags when the motors stall
+- R1 = 56k, R2 = 10k → 8.4 V * 10/(56+10) = 1.27 V at the pin
+- C6, 100 nF from A4 to GND, filters motor noise
+- **R1 and the firmware must match.** With R1 = 30k this firmware reads about 9.4 V at any charge and never sees a low pack
+- Set `DIVIDER_R1` and `DIVIDER_R2` in Section 3 of `MazeRobot.ino` to your measured resistors, then trim `BATT_VREF` (±5% from board to board) once against a meter
 
 ## Dependencies
 
@@ -172,7 +174,8 @@ Tune these values in **Section 3** of `MazeRobot.ino`:
 | Constant | What to do |
 | --- | --- |
 | `IR_DEFAULT_*` | Fallback IR thresholds used when auto-calibration fails. |
-| `VOLTAGE_SCALE` | Measure your voltage divider resistors and update the formula. |
+| `DIVIDER_R1`, `DIVIDER_R2` | Set to your measured voltage divider resistors. |
+| `BATT_VREF` | Trim once so the `BATT` reading in the serial monitor matches a meter on the pack. |
 | `TRIM_*` | If the robot drifts, adjust per-motor offsets (+/- 30). |
 | `TURN_90_DURATION` | Run a turn test and adjust until the robot turns exactly 90 degrees. |
 | `KP/KI/KD_LINE/WALL` | Start with Kp only, increase until oscillation, back off 20%, then add Kd and Ki. |
