@@ -58,7 +58,7 @@ unsigned long pingCm(int trig, int maxCm) {
 void analogReference(int ref) { adcRef = ref; }
 void analogWrite(int pin, int value) { pwm[pin == PIN_ENB] = value; }
 void attachInterrupt(int pin, void (*isr)(), int) { isrOnPin[pin] = isr; }
-void expanderWrite(uint8_t reg, uint8_t value) { if (reg == EXP_REG_OLAT) directionBits = value; }
+bool expanderWrite(uint8_t reg, uint8_t value) { if (reg == EXP_REG_OLAT) directionBits = value; return true; }
 
 // --- Driving the sketch ---------------------------------------------------
 std::vector<RobotState> entries;  // every state the robot has entered, in order

@@ -156,6 +156,22 @@ Two one-time setup steps, both required:
 
 Until the secret exists the job logs a warning and skips rather than failing the PR. `Build` needs no setup and runs immediately.
 
+## Simulator
+
+`sim/run.py` drives the real, unmodified `MazeRobot.ino` around virtual mazes on your computer. It needs Python 3 and a C++ compiler (macOS: `xcode-select --install`).
+
+```bash
+sim/run.py
+```
+
+It prints a pass or fail for each scenario and writes `sim/out/replay.html`; open that in a browser to watch the runs. To try your own maze, copy `sim/mazes/full.txt` (its comments explain the format) and pass the file. Corridor width and other settings can be changed on the same line:
+
+```bash
+sim/run.py my_maze.txt cell=45 speed=300
+```
+
+The robot's shape and sensor positions come from the CAD model. Its speed, motor response, turn rate and sensor noise are estimates, so trust the simulator to find mistakes in the logic, not to choose PID gains or `TURN_90_DURATION`. To bring it closer to the real robot, measure these and change them in the settings block at the top of `sim/sim.cpp`: speed at PWM 150 (`speed`), the lowest PWM that moves it (`startPwm`) and the angle turned in `TURN_90_DURATION` (a smaller `track` turns further).
+
 ## Calibration
 
 ### IR Auto-Calibration (at startup)

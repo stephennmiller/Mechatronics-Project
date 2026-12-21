@@ -1,0 +1,21 @@
+# A maze is a plain text file. All positions are x,y in cells: 1 = one corridor width,
+# 0,0 is the bottom left corner of the drawing, 0.5,0.5 the middle of the bottom left cell.
+#   cell  corridor width in cm
+#   start x,y and the heading in degrees: 0 = right, 90 = up, 180 = left
+#   tape  radius of its bends in cm, then the points it runs through (several tape lines are fine)
+#   exit  the middle of the opening where the robot should stop
+#   goal  for mazes with no exit: finish on getting here (with several, any one will do)
+#   via   a place it must have been before the goal counts
+#   walls the drawing, always last: + corners, -- and | walls. Letters inside are ignored.
+cell 60
+start -3,-3.4 0
+tape 42  -3.3,-3.4  -1.4,-3.4  -1.4,-1.3  1.5,-1.3  1.5,0.6
+exit 4,0.5
+walls
++--+--+--+
+|        |
++  +  +  +
+|  |  |  |
++--+  +  +--+
+   |  |     X
+   +  +--+--+

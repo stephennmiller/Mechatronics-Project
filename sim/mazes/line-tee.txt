@@ -1,0 +1,7 @@
+# The tape ends in a T. Either way counts.
+cell 100
+start 0,0 0
+tape 0  -0.2,0  1,0
+tape 0  1,-1  1,1
+goal 1,0.8
+goal 1,-0.8

@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Maze robot replay</title>
+<style>
+:root{--bg:#fff;--panel:#f5f5f5;--ink:#191919;--muted:#666;--line:#ddd;--wall:#191919;--tape:#b5b5b5;--body:#fff;
+  --c0:#257de0;--c1:#f47230;--c2:#00b894;--bad:#dc3c3d;--good:#0aac23;color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#191919;--panel:#242424;--ink:#efefef;--muted:#9c9c9c;
+  --line:#3a3a3a;--wall:#efefef;--tape:#5c5c5c;--body:#191919;--c0:#338ced;--c1:#e76624;--c2:#00a888;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#191919;--panel:#242424;--ink:#efefef;--muted:#9c9c9c;--line:#3a3a3a;--wall:#efefef;
+  --tape:#5c5c5c;--body:#191919;--c0:#338ced;--c1:#e76624;--c2:#00a888;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,sans-serif;display:grid;
+  grid-template-columns:320px 1fr;height:100vh}
+nav{background:var(--panel);overflow:auto;padding:16px 10px}
+h1{font-size:18px;margin:0 8px 4px}h2{font-size:13px;color:var(--muted);margin:16px 8px 4px;font-weight:600}
+nav p{margin:0 8px;color:var(--muted);font-size:13px}
+nav button{display:flex;gap:8px;width:100%;text-align:left;border:0;background:none;color:inherit;font:inherit;
+  padding:5px 8px;border-radius:6px;cursor:pointer}
+nav button:hover{background:var(--line)}nav button[aria-current=true]{background:var(--line);font-weight:600}
+nav .of{margin-left:auto;color:var(--muted);font-weight:400;font-size:13px;white-space:nowrap}
+.ok{color:var(--good)}.bad{color:var(--bad)}
+main{padding:16px 20px;display:grid;grid-template-columns:minmax(0,1fr) 250px;grid-template-rows:auto minmax(0,1fr) auto auto;
+  gap:10px 20px;min-width:0;height:100vh}
+header{grid-column:1/-1}header h3{margin:0;font-size:18px}header p{margin:2px 0 0}
+#map{width:100%;height:100%;min-height:0;touch-action:none}
+.controls{display:flex;gap:12px;align-items:center}.controls input{flex:1}
+.controls button,.controls select{font:inherit;padding:5px 12px;border:1px solid var(--line);border-radius:6px;
+  background:var(--panel);color:inherit;cursor:pointer}
+#time{font-variant-numeric:tabular-nums;min-width:4.5em;text-align:right}
+aside{grid-row:2/5;grid-column:2;overflow:auto}
+dl{display:grid;grid-template-columns:auto 1fr;gap:3px 12px;margin:0;font-variant-numeric:tabular-nums}
+dt{color:var(--muted)}dd{margin:0;text-align:right}
+aside h4{margin:16px 0 4px;font-size:13px;color:var(--muted)}
+#log button{display:grid;grid-template-columns:3.6em 1fr;width:100%;border:0;background:none;color:inherit;font:inherit;
+  text-align:left;padding:2px 4px;border-radius:4px;cursor:pointer;font-variant-numeric:tabular-nums}
+#log button:hover{background:var(--panel)}#log .now{background:var(--panel)}
+.legend{display:flex;flex-wrap:wrap;gap:4px 18px;color:var(--muted);font-size:13px}
+.legend i{display:inline-block;width:18px;height:3px;vertical-align:middle;margin-right:6px;border-radius:2px}
+@media (max-width:900px){body,main{display:block;height:auto}nav{max-height:38vh}#map{height:60vh}main>*{margin-bottom:12px}}
+</style>
+<nav><h1>Maze robot replay</h1>
+<p>Simulated. The real MazeRobot.ino drives a virtual robot. Its speed, motor response and sensor noise are estimates until measured. “4 of 12” means 4 of 12 slightly different robots managed it.</p>
+<div id="list"></div></nav>
+<main>
+<header><h3 id="name"></h3><p id="verdict"></p></header>
+<svg id="map" role="img" aria-label="Map of the maze with the robot's path"></svg>
+<div class="controls"><button id="play">Play</button>
+<input id="slider" type="range" min="0" value="0" aria-label="Time"><span id="time"></span>
+<select id="rate" aria-label="Playback speed"><option value="1">1×</option><option value="2" selected>2×</option><option value="5">5×</option></select></div>
+<div class="legend"><span><i style="background:var(--c0)"></i>Line following</span><span><i style="background:var(--c1)"></i>Wall following</span>
+<span><i style="background:var(--c2)"></i>Turning, backing up, switching, stopped</span><span><i style="background:var(--tape)"></i>Tape</span>
+<span><i style="background:var(--wall)"></i>Wall</span><span><b class="bad">✕</b> Hit a wall</span><span>◎ Exit or goal</span>
+<span>Dashed: distance an ultrasonic sensor reads (no line if it hears nothing)</span></div>
+<aside><dl id="now"></dl><h4>What happened (click to jump)</h4><div id="log"></div></aside>
+</main>
+<script>
+const data = /*DATA*/null;
+const $ = id => document.getElementById(id), NS = "http://www.w3.org/2000/svg";
+const group = state => state < 2 ? state : 2;
+let run, at = 0, timer, moving;
+
+function el(parent, tag, attrs = {}, text) {
+  const e = document.createElementNS(parent.namespaceURI === NS ? NS : "http://www.w3.org/1999/xhtml", tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (text !== undefined) e.textContent = text;
+  return parent.appendChild(e);
+}
+const points = list => list.map(p => p[0] + "," + p[1]).join(" ");
+
+function path(parent, from, to, opacity) {   // one line per stretch of the same kind of driving
+  for (let i = from; i < to;) {
+    let j = i, g = group(run.samples[i][4]);
+    while (j < to && group(run.samples[j][4]) === g) j++;
+    el(parent, "polyline", {points: points(run.samples.slice(i, j + 1).map(s => [s[1], s[2]])), fill: "none",
+      stroke: `var(--c${g})`, "stroke-width": 2, "stroke-opacity": opacity, "vector-effect": "non-scaling-stroke",
+      "stroke-linejoin": "round", "stroke-linecap": "round"});
+    i = j;
+  }
+}
+
+function choose(index) {
+  run = data.runs[index];
+  stop();
+  document.querySelectorAll("#list button").forEach((b, i) => b.setAttribute("aria-current", i === index));
+  $("name").textContent = run.group + ": " + run.name;
+  $("verdict").replaceChildren();
+  el($("verdict"), "b", {class: run.problem ? "bad" : "ok"}, run.problem ? "✕ Failed: " : "✓ Passed");
+  $("verdict").append(run.problem);
+
+  const [x0, y0, x1, y1] = run.box, map = $("map");
+  map.setAttribute("viewBox", `${x0} ${-y1} ${x1 - x0} ${y1 - y0}`);
+  map.replaceChildren();
+  const world = el(map, "g", {transform: "scale(1,-1)"});  // y points up in the maze, down on the screen
+  for (const t of run.tape) el(world, "polyline", {points: points(t), fill: "none", stroke: "var(--tape)", "stroke-width": 19});
+  for (const [a, b] of run.walls) el(world, "line", {x1: a[0], y1: a[1], x2: b[0], y2: b[1], stroke: "var(--wall)",
+    "stroke-width": 3, "vector-effect": "non-scaling-stroke", "stroke-linecap": "round"});
+  for (const p of [...run.goals, ...(run.exit ? [run.exit] : [])]) for (const r of [30, 60])
+    el(world, "circle", {cx: p[0], cy: p[1], r, fill: "none", stroke: "var(--ink)", "stroke-width": 1.5, "vector-effect": "non-scaling-stroke"});
+  path(world, 0, run.samples.length, .3);
+  moving = el(world, "g");
+  for (const [t] of run.touches) {
+    const s = run.samples[indexAt(t)];
+    if (s) el(world, "path", {d: `M${s[1] - 35} ${s[2] - 35}l70 70m0 -70l-70 70`, stroke: "var(--bad)", "stroke-width": 3,
+      "vector-effect": "non-scaling-stroke"});
+  }
+
+  $("log").replaceChildren();
+  const last = data.states.length - 1;
+  const events = [...run.states.map(([t, s]) => [t, (s === 5 ? "✕ " : s === last ? "◎ " : "") + data.states[s] + (s === 5 ? ": " + run.error : "")]),
+    ...run.touches.map(([t]) => [t, "✕ hit a wall"])].sort((a, b) => a[0] - b[0]);
+  for (const [t, what] of events) {
+    const b = el($("log"), "button", {"data-t": t});
+    el(b, "span", {}, t.toFixed(1) + " s"); el(b, "span", what[0] === "✕" ? {class: "bad"} : {}, what);
+    b.onclick = () => { stop(); show(indexAt(t)); };
+  }
+  $("slider").max = run.samples.length - 1;
+  show(0);
+}
+
+const indexAt = t => { const i = run.samples.findIndex(s => s[0] >= t); return i < 0 ? run.samples.length - 1 : i; };
+
+function show(i) {
+  at = i;
+  const [t, x, y, th, state, left, right, front, dl, dr] = run.samples[i];
+  $("slider").value = i;
+  $("time").textContent = t.toFixed(1) + " s";
+  moving.replaceChildren();
+  path(moving, 0, i, 1);
+  const robot = el(moving, "g", {transform: `translate(${x} ${y}) rotate(${th * 180 / Math.PI})`});
+  run.sonar.forEach(([sx, sy, a], k) => {
+    const mm = [front, dl, dr][k] * 10;
+    if (mm >= 2000) return;  // heard nothing
+    el(robot, "line", {x1: sx, y1: sy, x2: sx + mm * Math.cos(a), y2: sy + mm * Math.sin(a), stroke: "var(--muted)",
+      "stroke-width": 1.5, "stroke-dasharray": "4 4", "vector-effect": "non-scaling-stroke"});
+  });
+  el(robot, "polygon", {points: points(run.body), fill: "var(--body)", stroke: `var(--c${group(state)})`, "stroke-width": 2.5,
+    "vector-effect": "non-scaling-stroke"});
+  el(robot, "path", {d: "M100 0L55 28L55 -28Z", fill: `var(--c${group(state)})`});   // points forward
+
+  const cm = d => d >= 200 ? "nothing in 2 m" : d + " cm";
+  $("now").replaceChildren();
+  for (const [k, v] of [["Doing", data.states[state]], ["Front", cm(front)], ["Left", cm(dl)], ["Right", cm(dr)],
+                        ["Left motors", left], ["Right motors", right]]) { el($("now"), "dt", {}, k); el($("now"), "dd", {}, v); }
+  let now;
+  document.querySelectorAll("#log button").forEach(b => { b.classList.remove("now"); if (+b.dataset.t <= t + .01) now = b; });
+  now?.classList.add("now");
+}
+
+function stop() { cancelAnimationFrame(timer); timer = 0; $("play").textContent = "Play"; }
+$("play").onclick = () => {
+  if (timer) return stop();
+  if (at >= run.samples.length - 1) at = 0;
+  $("play").textContent = "Pause";
+  let before = performance.now(), t = run.samples[at][0];
+  const step = now => {
+    t += (now - before) / 1000 * $("rate").value; before = now;
+    show(indexAt(t));
+    if (at >= run.samples.length - 1) return stop();
+    timer = requestAnimationFrame(step);
+  };
+  timer = requestAnimationFrame(step);
+};
+$("slider").oninput = e => { stop(); show(+e.target.value); };
+
+// Click the path to jump there; hovering says when that was.
+function nearest(e) {
+  const p = new DOMPoint(e.clientX, e.clientY).matrixTransform($("map").getScreenCTM().inverse());
+  let best = -1, d = 80;
+  run.samples.forEach((s, i) => { const q = Math.hypot(s[1] - p.x, s[2] + p.y); if (q < d) { d = q; best = i; } });
+  return best;
+}
+$("map").onclick = e => { const i = nearest(e); if (i >= 0) { stop(); show(i); } };
+$("map").onpointermove = e => {
+  const i = nearest(e), tip = $("map").querySelector("title") || $("map").insertBefore(document.createElementNS(NS, "title"), $("map").firstChild);
+  $("map").style.cursor = i < 0 ? "" : "pointer";
+  tip.textContent = i < 0 ? "" : `${run.samples[i][0].toFixed(1)} s, ${data.states[run.samples[i][4]]}`;
+};
+
+let heading;
+data.runs.forEach((r, i) => {
+  if (r.group !== heading) el($("list"), "h2", {}, heading = r.group);
+  const b = el($("list"), "button");
+  el(b, "span", {class: r.problem ? "bad" : "ok"}, r.problem ? "✕" : "✓").setAttribute("aria-label", r.problem ? "failed" : "passed");
+  el(b, "span", {}, r.name);
+  if (r.others) el(b, "span", {class: "of", title: "Slightly different robots that managed it"}, r.others);
+  b.onclick = () => choose(i);
+});
+choose(Math.max(0, data.runs.findIndex(r => r.problem && r.walls.length)));
+</script>
+</html>

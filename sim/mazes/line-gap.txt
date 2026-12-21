@@ -1,0 +1,6 @@
+# A 5 cm gap in the tape.
+cell 100
+start 0,0 0
+tape 0  -0.2,0  0.8,0
+tape 0  0.85,0  2,0
+goal 1.9,0

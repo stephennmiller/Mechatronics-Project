@@ -1,0 +1,17 @@
+# The only way out is a side opening on the left. Straight on is a dead end.
+cell 60
+start 2.5,-1.5 90
+tape 0  2.5,-1.8  2.5,0.6
+exit 0,2.5
+walls
+      +--+
+      |  |
+      +  +
+      |  |
++--+--+  +
+X        |
++--+--+  +
+      |  |
+      +  +
+      |  |
+      +  +

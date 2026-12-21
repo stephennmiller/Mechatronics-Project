@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Wiring:** C6, 100 nF from A4 to GND on the shield, filters motor noise off the battery reading
 - `docs/SHIELD_PCB_SPEC.md`: draft spec for a custom shield PCB to replace the hand-wired proto shield
 - `test/run.sh`: runs the real sketch on a computer against scripted sensor readings
+- `sim/run.py`: drives the real sketch around virtual mazes, with a pass or fail per scenario and a replay to watch in a browser
 - `JUNCTION_COOLDOWN_MS` (Section 3, 1500 ms): junctions are ignored for this long after a junction turn starts
 
 ### Changed
