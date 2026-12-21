@@ -12,7 +12,7 @@ Arduino UNO R4 WiFi-based maze-solving robot for UCF Mechatronics course. Solves
 - **Board:** Arduino UNO R4 WiFi (`arduino:renesas_uno` core; status LEDs are drawn on its built-in LED matrix via `Arduino_LED_Matrix`)
 - **Library dependency:** NewPing (install via Arduino Library Manager)
 - **Serial monitor:** 115200 baud for debug output
-- **No unit tests** — behavior is verified via serial debug output and physical testing
+- **Tests:** `test/run.sh` builds the real sketch for your computer (needs only a C++ compiler) and checks its decisions against scripted sensor readings: stuck check, junctions, exit, dead end, IR calibration. There is no physics, so driving, turn angles and PID tuning are still verified via serial debug output and physical testing
 - **CI:** `.github/workflows/build.yml` compiles the sketch for `arduino:renesas_uno:unor4wifi` on every PR and reports flash/SRAM usage. Reproduce locally with:
   ```
   arduino-cli compile --fqbn arduino:renesas_uno:unor4wifi --warnings all MazeRobot

@@ -36,7 +36,7 @@ Each iteration of `loop()` follows these steps:
 
 1. **Check battery** -- every 500 ms, read the voltage divider on A4 against the internal 1.43 V reference and enter `ERROR_STATE` if the average of 8 samples falls below `VOLTAGE_THRESHOLD`.
 2. **Read all sensors** -- sample the 4 IR reflectance sensors (`readIRSensors()`) and one ultrasonic sensor per cycle with EMA filtering (`readUltrasonicSensors()`).
-3. **Check stuck** -- if in `LINE_FOLLOWING` or `WALL_FOLLOWING`, compare current filtered distances against a stored snapshot. If nothing has changed by more than 2.0 cm for 3000 ms, trigger recovery or escalate to `ERROR_STATE`. A wheel stall or an overlong turn triggers the same recovery.
+3. **Check stuck** -- if in `LINE_FOLLOWING` or `WALL_FOLLOWING`, compare current filtered distances against a stored snapshot. If nothing has changed by more than 2.0 cm for 3000 ms (and, with nothing in range ahead, the wheels are not turning), trigger recovery or escalate to `ERROR_STATE`. A wheel stall or an overlong turn triggers the same recovery.
 4. **Execute current state's logic** -- a `switch` on `currentState` dispatches to the appropriate handler (e.g., `followLine()`, `followWall()`, timer checks).
 5. **State logic may change `currentState`** -- any handler can set `currentState` to a new value, which takes effect on the next iteration.
 
@@ -44,7 +44,7 @@ Each iteration of `loop()` follows these steps:
 
 The stuck-detection watchdog monitors the robot using four independent signals:
 
-1. **Ultrasonic stagnation** -- during `LINE_FOLLOWING` and `WALL_FOLLOWING`, a snapshot of the `distFiltered[]` array is captured at watchdog start and whenever the robot re-enters a monitored state from a non-monitored state (e.g. returning to `WALL_FOLLOWING` after a turn). Each loop iteration, the watchdog compares current filtered distances against the snapshot. If no sensor value has changed by more than 2.0 cm for a continuous 3000 ms window, the robot is declared stuck.
+1. **Ultrasonic stagnation** -- during `LINE_FOLLOWING` and `WALL_FOLLOWING`, a snapshot of the `distFiltered[]` array is captured at watchdog start and whenever the robot re-enters a monitored state from a non-monitored state (e.g. returning to `WALL_FOLLOWING` after a turn). Each loop iteration, the watchdog compares current filtered distances against the snapshot. If no sensor value has changed by more than 2.0 cm for a continuous 3000 ms window, the robot is declared stuck. When nothing is within `WALL_FAR_THRESH` (50 cm) ahead, driving straight changes no distance (steady side walls, or open floor with no echo), so encoder edges on both sides also restart the window. With a wall in range ahead they do not, so wheels slipping against it still count as stuck.
 2. **PID-output saturation** -- during `LINE_FOLLOWING` and `WALL_FOLLOWING`, the watchdog tracks how long the PID control output stays within `STUCK_PID_THRESHOLD` of its +/- limit. Sustained saturation for 3000 ms indicates the robot is pushing against an obstacle it cannot overcome. The saturation timer resets whenever ultrasonic movement is detected.
 3. **Turn timeout** -- during `STATE_TURNING`, if a turn exceeds `TURN_TIMEOUT_MS` the robot is assumed physically unable to complete the rotation.
 4. **Wheel stall** -- during `LINE_FOLLOWING`, `WALL_FOLLOWING` and `STATE_TURNING`, a side driven at `STALL_MIN_PWM` (120) or more with no encoder edge for `STALL_TIMEOUT_MS` (300 ms) is stalled. This protects the L298N, which a stalled pair of motors overloads. Backing up runs below `STALL_MIN_PWM` and is not checked.
@@ -54,6 +54,12 @@ Recovery is handled by `startBackupAndTurn()`. The turn direction alternates wit
 If the retry counter reaches 2 without the robot making meaningful progress, the watchdog escalates to `ERROR_STATE` and the robot stops permanently (requiring a hardware reset).
 
 The distance snapshot and PID saturation timer are captured fresh whenever the robot transitions into `LINE_FOLLOWING` or `WALL_FOLLOWING` from a state where stuck detection is not active. This prevents false positives during turns and backup maneuvers, where the robot is intentionally moving but the filtered distances may not change significantly.
+
+## Junctions
+
+In `WALL_FOLLOWING`, a junction is open (more than `WALL_FAR_THRESH`, 50 cm) on both sides for `DEBOUNCE_COUNT` loops: a T if there is a wall ahead, a four-way if not. `junctionStrategy` picks the turn. Walls on both sides are a corridor. One open side is not a junction: the robot follows the remaining wall, straight past the opening. Loops where all three raw readings are beyond `EXIT_THRESHOLD` (100 cm) are not counted, because that is the exit.
+
+For `JUNCTION_COOLDOWN_MS` after the turn starts, new junctions are ignored. While both sides are open or the cooldown is running, the robot drives straight if the wall it was following is out of range.
 
 ## File Layout
 

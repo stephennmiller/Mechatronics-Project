@@ -241,7 +241,7 @@ enum USIndex : uint8_t { US_FRONT = 0, US_LEFT = 1, US_RIGHT = 2, NUM_US_SENSORS
 #define WALL_FAR_THRESH      50   // "Wall is far away" (cm)
 #define FRONT_OBSTACLE_DIST  15   // Front wall trigger distance (cm)
 #define EXIT_THRESHOLD      100   // Open space = maze exit (cm)
-#define DEBOUNCE_COUNT        3   // Wall-switch debounce cycles
+#define DEBOUNCE_COUNT        3   // Wall-switch and junction debounce cycles
 #define WALL_TRANSITION_DEBOUNCE 5 // Consecutive readings before line->wall switch
 
 // -- PID Tuning --
@@ -278,7 +278,8 @@ static_assert(8.4 * DIVIDER_R2 / (DIVIDER_R1 + DIVIDER_R2) < BATT_VREF, "Divider
 // -- Stuck Detection / Watchdog --
 // Monitors ultrasonic readings during active navigation. If no sensor
 // changes by more than STUCK_DIST_THRESHOLD for STUCK_TIMEOUT_MS, the
-// robot is assumed stuck and a recovery maneuver is attempted.
+// robot is assumed stuck and a recovery maneuver is attempted. When nothing
+// is in range ahead, the wheel encoders are used as well (see checkStuck()).
 #define STUCK_TIMEOUT_MS       3000   // No progress for this long = stuck
 #define STUCK_DIST_THRESHOLD    2.0   // cm change in any sensor = "moving"
                                       // (well above ~0.5cm EMA noise floor)
@@ -300,6 +301,10 @@ static_assert(8.4 * DIVIDER_R2 / (DIVIDER_R1 + DIVIDER_R2) < BATT_VREF, "Divider
 
 // -- Junction Strategy --
 // See Section 6 (junctionStrategy) for maze-solving algorithm selection.
+// Junctions are ignored for this long after a junction turn starts (the turn is
+// included), so the robot drives out instead of seeing the same one again. Tune with
+// BASE_SPEED: it should cover the turn plus about one corridor width of driving.
+#define JUNCTION_COOLDOWN_MS 1500
 
 // =====================================================
 // SECTION 4: TYPE DEFINITIONS
@@ -748,6 +753,8 @@ unsigned long pendingTurnDuration = TURN_90_DURATION;  // Duration for the next 
 // See JunctionStrategy enum in Section 5 for options.
 JunctionStrategy junctionStrategy = STRATEGY_LEFT_WALL;
 uint8_t junctionCount = 0;  // Junction counter for STRATEGY_ALTERNATING
+uint8_t junctionDebounce = 0;              // Consecutive loops with both sides open
+Timer junctionCooldown = { 0, 0, false };  // Ignores junctions just after a junction turn
 
 // --- IR Calibration State ---
 // Populated by calibrateIRSensors() at startup. If auto-calibration fails,
@@ -986,20 +993,22 @@ float linePosition() {
 // calibrateIRSensors: Auto-calibrate IR thresholds at startup.
 //
 // Two-phase blocking routine (runs once in setup()):
-//   Phase 1 (0 to IR_CAL_SETTLE_MS): Robot sits ON the line.
+//   Phase 1 (0 to IR_CAL_SETTLE_MS): Robot sits centered ON the line, so
+//     the tape is under one or both middle sensors.
 //     Samples all sensors at IR_CAL_SAMPLE_INTERVAL, tracks min/max,
 //     accumulates initial averages for polarity detection.
 //     LINE LED blinks fast to indicate "hold still on line."
-//   Phase 2 (IR_CAL_SETTLE_MS to IR_CAL_DURATION_MS): User sweeps
-//     robot OFF the line. Continues tracking min/max.
-//     LINE LED solid ON to indicate "sweep off line now."
+//   Phase 2 (IR_CAL_SETTLE_MS to IR_CAL_DURATION_MS): User sweeps the
+//     robot left and right so every sensor crosses the tape, and ends
+//     back on the line. Continues tracking min/max.
+//     LINE LED solid ON to indicate "sweep now."
 //
 // After sampling, validates that each sensor's range >= IR_CAL_MIN_RANGE.
 // If any sensor fails, falls back to IR_DEFAULT_* for ALL sensors and
 // blinks the ERROR LED 3 times as a visual warning.
 //
-// Polarity detection: majority vote — if the initial average (on-line)
-// is above the midpoint for 3+ sensors, irHighOnLine = true.
+// Polarity detection: irHighOnLine = true if the phase 1 averages are high
+// under the middle sensors, which are the ones on the tape (see the vote below).
 //
 // Threshold computation:
 //   irLineThresh[i]  = min + 50% of range (midpoint)
@@ -1022,7 +1031,7 @@ void calibrateIRSensors() {
   }
 
   DEBUG_PRINTLN("=== IR CALIBRATION ===");
-  DEBUG_PRINTLN("Phase 1: Hold robot ON the line...");
+  DEBUG_PRINTLN("Phase 1: Hold robot centered ON the line...");
 
   unsigned long calStart = millis();
   unsigned long lastSample = calStart;
@@ -1039,7 +1048,7 @@ void calibrateIRSensors() {
     if (phase1 && elapsed >= IR_CAL_SETTLE_MS) {
       phase1 = false;
       setLed(LED_LINE, HIGH);  // Solid ON for phase 2
-      DEBUG_PRINTLN("Phase 2: Sweep robot OFF the line...");
+      DEBUG_PRINTLN("Phase 2: Sweep left and right across the line, end on it...");
     }
 
     // Phase 1 LED: fast blink (100ms toggle)
@@ -1094,15 +1103,20 @@ void calibrateIRSensors() {
     return;
   }
 
-  // Detect polarity via majority vote:
-  // If initial average (on-line) > midpoint for 3+ sensors, high-on-line
-  int highVotes = 0;
+  // Detect polarity from the phase 1 averages. The tape sits under the middle
+  // sensors and may miss the outer ones, so what matters is whether the middle
+  // pair reads higher than the outer pair. Middle votes count double, so one
+  // middle sensor on tape is enough, and all four on tape still works.
+  int middleHigh = 0, outerHigh = 0;
   for (int i = 0; i < NUM_IR_SENSORS; i++) {
     int midpoint = (irMin[i] + irMax[i]) / 2;
     int initialAvg = (initialCount > 0) ? (int)(irInitialSum[i] / initialCount) : midpoint;
-    if (initialAvg > midpoint) highVotes++;
+    if (initialAvg > midpoint) {
+      if (i == 0 || i == NUM_IR_SENSORS - 1) outerHigh++;
+      else middleHigh++;
+    }
   }
-  irHighOnLine = (highVotes >= 3);
+  irHighOnLine = (2 * middleHigh > outerHigh);
 
   // Compute per-sensor thresholds
   for (int i = 0; i < NUM_IR_SENSORS; i++) {
@@ -1136,8 +1150,8 @@ void calibrateIRSensors() {
 // The line position (0.0 to 3.0) from linePosition() is compared
 // to the center setpoint (1.5). The PID output is used to create
 // a speed differential between left and right motors:
-//   - Positive error (line is to the right) -> reduce left speed,
-//     increase right speed -> robot steers right toward the line
+//   - Positive error (line is to the right) -> increase left speed,
+//     reduce right speed -> robot steers right toward the line
 //   - Negative error (line is to the left) -> opposite
 //
 // LINE LOSS HANDLING:
@@ -1223,26 +1237,31 @@ void followLine() {
 // PID SIGN CONVENTION (right wall following):
 //   error = measured_distance - WALL_SETPOINT
 //   Positive error -> robot is too far from right wall -> steer right
-//   -> decrease left speed, increase right speed
+//   -> increase left speed, decrease right speed
 // =====================================================
 
 void followWall() {
 
   // --- Step 1: Junction detection ---
-  // A junction is detected by checking which directions are "open"
-  // (no wall within WALL_FAR_THRESH cm).
-  bool openFront = (distFiltered[US_FRONT] > WALL_FAR_THRESH);
-  bool wallLeft  = (distFiltered[US_LEFT]  < WALL_CLOSE_THRESH);
-  bool wallRight = (distFiltered[US_RIGHT] < WALL_CLOSE_THRESH);
+  // A junction is open (no wall within WALL_FAR_THRESH cm) on BOTH sides:
+  // a T if there is a wall ahead, a four-way if not. Both get the same turn.
+  // Walls on both sides are a corridor. One open side is not a junction: Step 3
+  // follows the remaining wall, straight past the opening.
+  // Raw readings beyond EXIT_THRESHOLD all round mean the exit. Don't count
+  // those loops: the filtered distances pass WALL_FAR_THRESH well before
+  // isExitFound() sees them pass EXIT_THRESHOLD, and the robot would turn there.
+  bool bothSidesOpen = (distFiltered[US_LEFT]  > WALL_FAR_THRESH &&
+                        distFiltered[US_RIGHT] > WALL_FAR_THRESH);
+  bool atExit = (dist[US_FRONT] > EXIT_THRESHOLD &&
+                 dist[US_LEFT]  > EXIT_THRESHOLD &&
+                 dist[US_RIGHT] > EXIT_THRESHOLD);
+  bool leavingJunction = !timerExpired(&junctionCooldown);
 
-  // T-junction: open ahead, but walls on both sides form the T
-  bool tJunction = (openFront && wallLeft && wallRight);
-  // Four-way intersection: open in all directions
-  bool fourWay   = (openFront && !wallLeft && !wallRight);
-
-  if (tJunction || fourWay) {
-    TurnDir junctionDir = getJunctionTurn();
-    startTurn(junctionDir, STATE_WALL_FOLLOWING);
+  junctionDebounce = (bothSidesOpen && !atExit && !leavingJunction) ? junctionDebounce + 1 : 0;
+  if (junctionDebounce >= DEBOUNCE_COUNT) {
+    junctionDebounce = 0;
+    timerStart(&junctionCooldown, JUNCTION_COOLDOWN_MS);
+    startTurn(getJunctionTurn(), STATE_WALL_FOLLOWING);
     return;
   }
 
@@ -1316,6 +1335,16 @@ void followWall() {
   // --- Step 5: PID wall distance control ---
   // Measure distance to the wall we're following
   float wallDist = followRightWall ? distFiltered[US_RIGHT] : distFiltered[US_LEFT];
+
+  // In or leaving a junction there may be no wall to follow. The PID would
+  // saturate and swing the robot into the opening, so drive straight instead.
+  if ((bothSidesOpen || leavingJunction) && wallDist > WALL_FAR_THRESH) {
+    pidReset(&pidWall);
+    lastPidOutput = 0;
+    driveTank(speed, speed);
+    return;
+  }
+
   float error = wallDist - WALL_SETPOINT;
   float output = pidCompute(&pidWall, error);
   lastPidOutput = output;
@@ -1471,7 +1500,8 @@ void victoryBlink() {
 // STUCK DETECTION:
 //   Monitors ultrasonic sensor readings during active navigation.
 //   If no sensor changes by > STUCK_DIST_THRESHOLD for STUCK_TIMEOUT_MS,
-//   the robot is assumed stuck. Recovery uses startBackupAndTurn()
+//   the robot is assumed stuck, unless nothing is in range ahead and the
+//   wheels are turning. Recovery uses startBackupAndTurn()
 //   with alternating turn directions. After STUCK_MAX_RETRIES
 //   within STUCK_COOLDOWN_MS, escalates to ERROR_STATE.
 //   PID saturation, turn timeout and wheel stall (encoders) also count
@@ -1568,7 +1598,9 @@ bool wheelStalled() {
 // Four independent stuck signals:
 //   1. Ultrasonic stagnation — no distFiltered[] sensor changes by
 //      > STUCK_DIST_THRESHOLD for STUCK_TIMEOUT_MS during
-//      LINE_FOLLOWING or WALL_FOLLOWING.
+//      LINE_FOLLOWING or WALL_FOLLOWING. With nothing within
+//      WALL_FAR_THRESH ahead, wheels turning on both sides also
+//      count as movement.
 //   2. PID-output saturation — lastPidOutput stays within
 //      STUCK_PID_THRESHOLD of its ±255 limit for STUCK_TIMEOUT_MS.
 //      Reset when ultrasonic movement is detected.
@@ -1583,6 +1615,7 @@ bool wheelStalled() {
 // STUCK_COOLDOWN_MS, enters error state.
 bool checkStuck() {
   static float snapDist[NUM_US_SENSORS] = { MAX_DISTANCE, MAX_DISTANCE, MAX_DISTANCE };
+  static uint16_t snapEdges[NUM_MOTORS] = {0, 0};
   static unsigned long snapTime = 0;
   static unsigned long pidSatTime = 0;
   static unsigned long lastRecoveryTime = 0;
@@ -1656,6 +1689,16 @@ bool checkStuck() {
       snapTime = now;
       pidSatTime = 0;  // Movement detected — reset PID saturation timer
       return true;
+    }
+
+    // With nothing in range ahead, driving straight changes no distance: the
+    // side walls stay level and open floor gives no echo. Go by the wheels
+    // instead: both sides turning restarts the window. A wall in range ahead
+    // must still get closer, so wheels slipping against it count as stuck.
+    if (distFiltered[US_FRONT] > WALL_FAR_THRESH &&
+        encEdges[0] != snapEdges[0] && encEdges[1] != snapEdges[1]) {
+      for (uint8_t side = 0; side < NUM_MOTORS; side++) snapEdges[side] = encEdges[side];
+      snapTime = now;
     }
 
     // Signal 2: PID-output saturation
@@ -1767,7 +1810,7 @@ void setup() {
   driveStop();
 
   // Auto-calibrate IR sensors (4-second window replaces the old countdown).
-  // Phase 1: hold robot on line. Phase 2: sweep off line.
+  // Phase 1: hold robot centered on line. Phase 2: sweep across it both ways.
   // Falls back to hardcoded defaults if calibration fails.
   calibrateIRSensors();
 

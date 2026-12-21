@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Wheel-stall detection (signal 4 in `checkStuck()`): a side driven at `STALL_MIN_PWM` (120) or more with no encoder edge for `STALL_TIMEOUT_MS` (300 ms) triggers the back-up-and-turn recovery, so a stall no longer overloads the L298N for 3 s. It covers line following, wall following and spin turns
 - **Wiring:** C6, 100 nF from A4 to GND on the shield, filters motor noise off the battery reading
 - `docs/SHIELD_PCB_SPEC.md`: draft spec for a custom shield PCB to replace the hand-wired proto shield
+- `test/run.sh`: runs the real sketch on a computer against scripted sensor readings
+- `JUNCTION_COOLDOWN_MS` (Section 3, 1500 ms): junctions are ignored for this long after a junction turn starts
 
 ### Changed
 
@@ -21,6 +23,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `VOLTAGE_THRESHOLD` 6.5 → 6.8 V (3.4 V per cell), to keep VIN above the R4's 6 V minimum when a stall sags the pack
 - `TURN_SPEED` 75 → 180 and `BACKUP_SPEED` 75 → 110. At 75 the four TT motors (through the L298N on 2S) give under half the torque a ~1 kg skid-steer needs to scrub round in a spin turn, and backing up may not start on a low battery. `TURN_90_DURATION` must be recalibrated on the floor
 - Line-lost creep in `followLine()` runs at `SLOW_SPEED` (100) instead of half of it (50), which may not start on a low battery
+
+### Fixed
+
+- Stuck watchdog false alarms: with nothing in range ahead, no distance changed while driving, so the robot declared itself stuck every 3 s and stopped in `STATE_ERROR` after 10 s, on an open line maze or in a straight corridor. Wheel encoder edges on both sides now also count as movement when nothing is within `WALL_FAR_THRESH` ahead
+- A straight corridor was taken for a T-junction, so the robot kept turning left into the wall. A junction is now open on both sides, whatever is ahead, which also catches a T whose far wall is 30-50 cm away
+- The same junction set off one turn after another. After a junction turn the robot now drives straight out before it looks for the next one
+- At the exit the robot saw a four-way and turned before it stopped. Junctions are now debounced, and readings beyond `EXIT_THRESHOLD` on all three sensors no longer count towards one
+- IR calibration got tape and floor the wrong way round when the tape was under only the middle sensors. **Calibration steps changed:** start centered on the line, sweep both ways so all four sensors cross the tape, and end on the line (README)
+- Section 9 and 10 header comments described the steering backwards (the code was right)
 
 ## [v2.0.0](https://github.com/stephennmiller/Mechatronics-Project/releases/tag/v2.0.0) - 2026-12-16 ([#39](https://github.com/stephennmiller/Mechatronics-Project/pull/39), [#40](https://github.com/stephennmiller/Mechatronics-Project/pull/40))
 

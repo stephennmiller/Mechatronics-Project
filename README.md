@@ -162,8 +162,8 @@ Until the secret exists the job logs a warning and skips rather than failing the
 
 IR thresholds and polarity are automatically calibrated each time the robot powers on. The 4-second calibration window has two phases:
 
-1. **Phase 1 (0–1 s):** Hold the robot still with all IR sensors over the line. The LINE LED blinks fast.
-2. **Phase 2 (1–4 s):** Sweep the robot so the sensors move off the line onto the bare surface. The LINE LED stays solid.
+1. **Phase 1 (0–1 s):** Hold the robot still, centered on the line, so the tape is under one or both middle IR sensors. The LINE LED blinks fast.
+2. **Phase 2 (1–4 s):** Sweep the robot left and right so that **all four** sensors cross the tape, and finish back on the line: it drives off as soon as calibration ends. The LINE LED stays solid.
 
 After calibration, per-sensor thresholds and polarity are printed to the serial monitor. If the calibration fails (e.g., the robot wasn't moved), the ERROR LED blinks 3 times and hardcoded defaults (`IR_DEFAULT_*` in Section 3) are used.
 

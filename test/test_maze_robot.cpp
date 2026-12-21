@@ -1,0 +1,307 @@
+// Runs the real MazeRobot.ino on a computer against scripted sensor readings
+// and checks what it decides. There is no physics: nothing here says how far
+// the robot really drives or turns.
+#include "Arduino.h"
+#include <sys/wait.h>
+#include <unistd.h>
+#include <vector>
+
+unsigned long irNoiseSeed();  // The Arduino build adds this prototype itself
+#include "../MazeRobot/MazeRobot.ino"
+
+// --- The scripted world ---------------------------------------------------
+const int CLEAR = 999;  // cm, beyond the ultrasonic range: no echo
+
+int wallFront = CLEAR, wallLeft = CLEAR, wallRight = CLEAR;  // cm
+bool tape[4] = {true, true, true, true};                     // which IR sensors are over the tape
+bool tapeReadsHigh = true;
+bool booting = true;             // setup() is still calibrating the IR sensors
+bool jammed[2] = {false, false}; // wheels on this side cannot turn
+
+unsigned long clockUs = 0;
+int adcRef = AR_DEFAULT;
+int pwm[2];
+uint8_t directionBits;
+void (*isrOnPin[20])();
+double edgeDebt[2];
+
+unsigned long nowUs() { return clockUs; }
+
+void tick(unsigned long us) {
+  clockUs += us;
+  static const int encoderPins[2][2] = {{PIN_ENC_LF, PIN_ENC_LR}, {PIN_ENC_RF, PIN_ENC_RR}};
+  for (int side = 0; side < 2; side++) {
+    int dir = (directionBits >> (2 * side)) & 3;  // 1 forward, 2 backward, 0 or 3 not driven
+    bool turning = pwm[side] >= 60 && (dir == 1 || dir == 2) && !jammed[side];
+    if (!turning) continue;
+    edgeDebt[side] += us * 1e-6 * pwm[side] * 33.0 / BASE_SPEED;  // about 33 slots/s per wheel at BASE_SPEED
+    for (; edgeDebt[side] >= 1; edgeDebt[side] -= 1)
+      for (int pin : encoderPins[side]) if (isrOnPin[pin]) isrOnPin[pin]();
+  }
+}
+
+int analogRead(int pin) {
+  tick(20);
+  if (pin == PIN_BATTERY) return adcRef == AR_INTERNAL ? (int)(8.0 / VOLTAGE_SCALE) : 0;  // 8.0 V pack
+  int i = pin - PIN_IR1;
+  bool sweep = booting && clockUs > 1100000;  // calibration phase 2: tape passes under each sensor in turn
+  bool onTape = sweep ? (int)(clockUs / 250000 % 4) == i : tape[i];
+  return onTape == tapeReadsHigh ? 800 : 60;
+}
+
+unsigned long pingCm(int trig, int maxCm) {
+  int cm = trig == PIN_TRIG_FRONT ? wallFront : trig == PIN_TRIG_LEFT ? wallLeft : wallRight;
+  tick(450 + 57ul * (cm > maxCm ? maxCm : cm));
+  return cm > maxCm ? 0 : cm;
+}
+
+void analogReference(int ref) { adcRef = ref; }
+void analogWrite(int pin, int value) { pwm[pin == PIN_ENB] = value; }
+void attachInterrupt(int pin, void (*isr)(), int) { isrOnPin[pin] = isr; }
+void expanderWrite(uint8_t reg, uint8_t value) { if (reg == EXP_REG_OLAT) directionBits = value; }
+
+// --- Driving the sketch ---------------------------------------------------
+std::vector<RobotState> entries;  // every state the robot has entered, in order
+
+int timesEntered(RobotState s) {
+  int n = 0;
+  for (RobotState e : entries) n += e == s;
+  return n;
+}
+
+void step() {
+  RobotState before = currentState;
+  loop();
+  tick(50);
+  if (currentState != before) entries.push_back(currentState);
+}
+
+void runFor(unsigned long ms) {
+  for (unsigned long start = millis(); millis() - start < ms;) step();
+}
+
+// Runs until the robot enters state s. Returns the ms it took, or -1 if it did not within limitMs.
+long runUntil(RobotState s, unsigned long limitMs) {
+  unsigned long start = millis();
+  while (currentState != s && millis() - start < limitMs) step();
+  return currentState == s ? (long)(millis() - start) : -1;
+}
+
+void walls(int front, int left, int right) { wallFront = front; wallLeft = left; wallRight = right; }
+
+// Calibrates, then leaves the robot centered: 19 mm tape under the middle two of four sensors 16 mm apart.
+void boot() {
+  setup();
+  booting = false;
+  tape[0] = tape[3] = false;
+  tape[1] = tape[2] = true;
+}
+
+// Drive off the end of the tape into a corridor, the way the robot really gets into wall mode.
+void bootIntoCorridor(int front) {
+  boot();
+  for (bool& t : tape) t = false;
+  walls(front, 25, 25);
+  runUntil(STATE_WALL_FOLLOWING, 2000);
+  entries.clear();
+}
+
+// --- Checks ---------------------------------------------------------------
+int failures = 0;
+#define CHECK(cond) do { \
+  if (!(cond)) { failures++; printf("    line %d: expected %s\n", __LINE__, #cond); } \
+} while (0)
+
+// Line maze
+void openLineMazeIsNotStuck() {
+  boot();
+  runFor(12000);
+  CHECK(currentState == STATE_LINE_FOLLOWING);
+  CHECK(timesEntered(STATE_BACKING_UP) == 0);
+}
+
+void lineBesideOneSteadyWallIsNotStuck() {
+  walls(CLEAR, 30, CLEAR);
+  boot();
+  runFor(12000);
+  CHECK(timesEntered(STATE_BACKING_UP) == 0);
+}
+
+void lostLineWithJammedWheelsIsStuck() {  // creeps at SLOW_SPEED, below what the stall check covers
+  boot();
+  for (bool& t : tape) t = false;
+  jammed[0] = jammed[1] = true;
+  long ms = runUntil(STATE_BACKING_UP, 5000);
+  CHECK(ms > 2500 && ms < 3500);
+}
+
+void wheelsSlippingAgainstAWallIsStuck() {  // the encoders turn, but the wall ahead gets no closer
+  walls(18, CLEAR, CLEAR);
+  boot();
+  long ms = runUntil(STATE_BACKING_UP, 5000);
+  CHECK(ms > 2500 && ms < 3500);
+}
+
+void stalledWheelOnTheLineIsCaughtFast() {
+  boot();
+  runFor(1000);
+  jammed[1] = true;
+  long ms = runUntil(STATE_BACKING_UP, 2000);
+  CHECK(ms > 200 && ms < 500);
+}
+
+// Wall maze
+void longCorridorIsDrivenStraight() {
+  bootIntoCorridor(CLEAR);
+  runFor(12000);
+  CHECK(currentState == STATE_WALL_FOLLOWING);
+  CHECK(timesEntered(STATE_TURNING) == 0);
+  CHECK(timesEntered(STATE_BACKING_UP) == 0);
+}
+
+void jammedInACorridorIsStuck() {  // tight corridors also run at SLOW_SPEED
+  bootIntoCorridor(CLEAR);
+  runFor(500);
+  jammed[0] = jammed[1] = true;
+  long ms = runUntil(STATE_BACKING_UP, 5000);
+  CHECK(ms > 2500 && ms < 3500);
+}
+
+void oneJammedSideInACorridorIsStuck() {
+  bootIntoCorridor(CLEAR);
+  runFor(500);
+  jammed[1] = true;
+  long ms = runUntil(STATE_BACKING_UP, 5000);
+  CHECK(ms > 2500 && ms < 3500);
+}
+
+void openingOnOneSideIsNotAJunction() {
+  bootIntoCorridor(CLEAR);
+  wallRight = CLEAR;
+  runFor(1000);
+  CHECK(junctionCount == 0);
+  CHECK(!followRightWall);  // follows the wall that is still there, past the opening
+}
+
+void tJunctionTurnsOnce() {  // the far wall of a 40 cm corridor is 40 cm ahead as the side walls end
+  bootIntoCorridor(40);
+  walls(40, CLEAR, CLEAR);
+  CHECK(runUntil(STATE_TURNING, 1000) >= 0);
+  CHECK(pendingTurn == TURN_LEFT);
+  walls(CLEAR, CLEAR, 25);  // now facing down the cross corridor, with the stem still open on one side
+  runFor(600);
+  walls(CLEAR, 25, 25);
+  runFor(3000);
+  CHECK(junctionCount == 1);
+  CHECK(timesEntered(STATE_TURNING) == 1);
+}
+
+void fourWayTurnsOnceAndDrivesOut() {
+  bootIntoCorridor(80);
+  walls(80, 80, 80);
+  CHECK(runUntil(STATE_TURNING, 1000) >= 0);
+  CHECK(runUntil(STATE_WALL_FOLLOWING, 1000) >= 0);
+  runFor(500);  // still in the middle, with every side open
+  CHECK(currentState == STATE_WALL_FOLLOWING);
+  CHECK(pwm[0] == pwm[1] && pwm[0] > 0);
+  walls(80, 25, 25);
+  runFor(2000);
+  CHECK(junctionCount == 1);
+}
+
+void exitIsFoundWithoutTurning(int extraLoops) {  // left and right are read on alternate loops
+  bootIntoCorridor(CLEAR);
+  for (int i = 0; i < extraLoops; i++) step();
+  walls(CLEAR, CLEAR, CLEAR);
+  CHECK(runUntil(STATE_EXIT_FOUND, 2000) >= 0);
+  CHECK(timesEntered(STATE_TURNING) == 0);
+  CHECK(pwm[0] == 0 && pwm[1] == 0);
+}
+void exitIsFoundReadingLeftFirst() { exitIsFoundWithoutTurning(0); }
+void exitIsFoundReadingRightFirst() { exitIsFoundWithoutTurning(1); }
+
+void exitIsFoundWithThingsBesideIt() {  // tables or people 150 cm away: the filter passes 100 cm slowly
+  bootIntoCorridor(CLEAR);
+  walls(CLEAR, 150, 150);
+  CHECK(runUntil(STATE_EXIT_FOUND, 2000) >= 0);
+  CHECK(timesEntered(STATE_TURNING) == 0);
+}
+
+void oneShortFrontReadingAtTheExitIsIgnored() {
+  bootIntoCorridor(CLEAR);
+  walls(CLEAR, 150, 150);
+  while (distFiltered[US_LEFT] <= WALL_FAR_THRESH || distFiltered[US_RIGHT] <= WALL_FAR_THRESH) step();
+  wallFront = 90;
+  step();
+  wallFront = CLEAR;
+  CHECK(runUntil(STATE_EXIT_FOUND, 2000) >= 0);
+  CHECK(timesEntered(STATE_TURNING) == 0);
+}
+
+void deadEndTurnsAround() {
+  bootIntoCorridor(10);
+  CHECK(runUntil(STATE_BACKING_UP, 1000) >= 0);
+  CHECK(runUntil(STATE_TURNING, 1000) >= 0);
+  long ms = runUntil(STATE_WALL_FOLLOWING, 2000);
+  CHECK(ms >= TURN_180_DURATION && ms < TURN_180_DURATION + 100);
+}
+
+void stalledWheelInATurnIsCaught() {
+  bootIntoCorridor(10);
+  CHECK(runUntil(STATE_TURNING, 2000) >= 0);
+  jammed[0] = true;
+  long ms = runUntil(STATE_BACKING_UP, TURN_180_DURATION);
+  CHECK(ms > 200 && ms < 500);
+}
+
+// IR calibration: which reading means tape?
+void calibratesFrom(bool a, bool b, bool c, bool d, bool readsHigh) {
+  tape[0] = a; tape[1] = b; tape[2] = c; tape[3] = d;
+  tapeReadsHigh = readsHigh;
+  boot();
+  CHECK(irCalibrated);
+  CHECK(irHighOnLine == readsHigh);
+}
+void tapeUnderOneMiddleSensorHigh() { calibratesFrom(0, 1, 0, 0, true); }
+void tapeUnderOneMiddleSensorLow()  { calibratesFrom(0, 0, 1, 0, false); }
+void tapeUnderBothMiddleSensorsHigh() { calibratesFrom(0, 1, 1, 0, true); }
+void tapeUnderBothMiddleSensorsLow()  { calibratesFrom(0, 1, 1, 0, false); }
+void tapeUnderAllSensorsHigh() { calibratesFrom(1, 1, 1, 1, true); }
+void tapeUnderAllSensorsLow()  { calibratesFrom(1, 1, 1, 1, false); }
+
+// Each test gets its own process, because the sketch keeps state in function statics.
+#define TEST(f) {#f, f}
+const struct { const char* name; void (*run)(); } tests[] = {
+  TEST(openLineMazeIsNotStuck), TEST(lineBesideOneSteadyWallIsNotStuck), TEST(lostLineWithJammedWheelsIsStuck),
+  TEST(wheelsSlippingAgainstAWallIsStuck), TEST(stalledWheelOnTheLineIsCaughtFast),
+  TEST(longCorridorIsDrivenStraight), TEST(jammedInACorridorIsStuck), TEST(oneJammedSideInACorridorIsStuck),
+  TEST(openingOnOneSideIsNotAJunction),
+  TEST(tJunctionTurnsOnce), TEST(fourWayTurnsOnceAndDrivesOut),
+  TEST(exitIsFoundReadingLeftFirst), TEST(exitIsFoundReadingRightFirst),
+  TEST(exitIsFoundWithThingsBesideIt), TEST(oneShortFrontReadingAtTheExitIsIgnored),
+  TEST(deadEndTurnsAround), TEST(stalledWheelInATurnIsCaught),
+  TEST(tapeUnderOneMiddleSensorHigh), TEST(tapeUnderOneMiddleSensorLow),
+  TEST(tapeUnderBothMiddleSensorsHigh), TEST(tapeUnderBothMiddleSensorsLow),
+  TEST(tapeUnderAllSensorsHigh), TEST(tapeUnderAllSensorsLow),
+};
+
+int main() {
+  int failed = 0, total = 0;
+  for (const auto& t : tests) {
+    fflush(stdout);
+    pid_t child = fork();
+    if (child == 0) {
+      alarm(20);  // a hung test fails instead of blocking the run
+      t.run();
+      fflush(stdout);
+      _exit(failures != 0);
+    }
+    int status = 1;
+    waitpid(child, &status, 0);
+    printf("%s  %s\n", status == 0 ? "PASS" : "FAIL", t.name);
+    failed += status != 0;
+    total++;
+  }
+  printf("%d of %d passed\n", total - failed, total);
+  return failed != 0;
+}
