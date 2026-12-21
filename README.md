@@ -194,13 +194,14 @@ Tune these values in **Section 3** of `MazeRobot.ino`:
 | `BATT_VREF` | Trim once so the `BATT` reading in the serial monitor matches a meter on the pack. |
 | `TRIM_*` | If the robot drifts, adjust per-motor offsets (+/- 30). |
 | `TURN_90_DURATION` | Run a turn test and adjust until the robot turns exactly 90 degrees. |
+| `EXIT_CONFIRM_MM` | How far to drive in the open before calling it the exit (700). Keep it longer than your corridors are wide. |
 | `KP/KI/KD_LINE/WALL` | Start with Kp only, increase until oscillation, back off 20%, then add Kd and Ki. |
 
 ## Usage
 
 - Place the robot at the start of a line maze.
 - It follows the line until transitioning to a wall maze (detected when IR confidence drops and walls appear).
-- The robot navigates walls, handles junctions, and stops with a victory blink at the exit (open space on all three sensors).
+- The robot navigates walls, handles junctions, and stops with a victory blink at the exit. To be sure it is out and not in a crossing, it first drives about 70 cm with open space on all three sensors, so keep 1.3 m clear ahead of the exit and 1 m to each side of the opening. With a wall, table or person closer than that it sees a junction, turns, and may drive back into the maze.
 - Open the Serial Monitor at **115200 baud** to see debug output (when `DEBUG` is defined).
 
 ## Code Structure

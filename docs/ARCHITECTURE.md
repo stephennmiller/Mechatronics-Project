@@ -17,7 +17,7 @@ stateDiagram-v2
     MODE_SWITCH --> WALL_FOLLOWING : timer expires
 
     WALL_FOLLOWING --> BACKING_UP : front obstacle / stuck detected
-    WALL_FOLLOWING --> EXIT_FOUND : all sensors open
+    WALL_FOLLOWING --> EXIT_FOUND : all sensors open for 700 mm
     WALL_FOLLOWING --> ERROR : low battery / max retries
 
     BACKING_UP --> TURNING : timer expires
@@ -57,7 +57,14 @@ The distance snapshot and PID saturation timer are captured fresh whenever the r
 
 ## Junctions
 
-In `WALL_FOLLOWING`, a junction is open (more than `WALL_FAR_THRESH`, 50 cm) on both sides for `DEBOUNCE_COUNT` loops: a T if there is a wall ahead, a four-way if not. `junctionStrategy` picks the turn. Walls on both sides are a corridor. One open side is not a junction: the robot follows the remaining wall, straight past the opening. Loops where all three raw readings are beyond `EXIT_THRESHOLD` (100 cm) are not counted, because that is the exit.
+In `WALL_FOLLOWING`, a junction is open (more than `WALL_FAR_THRESH`, 50 cm) on both sides for `DEBOUNCE_COUNT` loops: a T if there is a wall ahead, a four-way if not. `junctionStrategy` picks the turn. Walls on both sides are a corridor. One open side is not a junction: the robot follows the remaining wall, straight past the opening. The raw side readings must agree with the filtered ones, so a missed echo does not look like a junction.
+
+When all three raw readings are beyond `EXIT_THRESHOLD` (100 cm), the robot is either out of the maze or in a crossing with long arms. It can't tell which from where it stands, so it drives on and measures the distance with the encoders (`isExitFound()`):
+
+- Still open after `EXIT_CONFIRM_MM` (700 mm, longer than a corridor is wide): it is the exit.
+- A wall comes back on either side first: it was a crossing. The robot backs into it and makes the junction turn. An open stretch shorter than `CROSSING_MIN_MM` (200 mm) is ignored as missed echoes.
+
+The distance ahead counts from where the open stretch began, so a room wall 1.3 m or more past the exit does not hide it. A closer one looks like a T-junction, and the robot turns. A turn starts the measurement again.
 
 For `JUNCTION_COOLDOWN_MS` after the turn starts, new junctions are ignored. While both sides are open or the cooldown is running, the robot drives straight if the wall it was following is out of range.
 

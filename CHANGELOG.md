@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `docs/SHIELD_PCB_SPEC.md`: draft spec for a custom shield PCB to replace the hand-wired proto shield
 - `test/run.sh`: runs the real sketch on a computer against scripted sensor readings
 - `sim/run.py`: drives the real sketch around virtual mazes, with a pass or fail per scenario and a replay to watch in a browser
+- `EXIT_CONFIRM_MM` (700 mm) and `CROSSING_MIN_MM` (200 mm) in Section 3, for telling the exit from a crossing
 - `JUNCTION_COOLDOWN_MS` (Section 3, 1500 ms): junctions are ignored for this long after a junction turn starts
 
 ### Changed
@@ -31,6 +32,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A straight corridor was taken for a T-junction, so the robot kept turning left into the wall. A junction is now open on both sides, whatever is ahead, which also catches a T whose far wall is 30-50 cm away
 - The same junction set off one turn after another. After a junction turn the robot now drives straight out before it looks for the next one
 - At the exit the robot saw a four-way and turned before it stopped. Junctions are now debounced, and readings beyond `EXIT_THRESHOLD` on all three sensors no longer count towards one
+- The robot stopped inside the maze, thinking it was out, at crossings with long arms and just after some junction turns. It now drives `EXIT_CONFIRM_MM` with every side open before it stops, so **it stops about 70 cm past the exit and needs 1.3 m clear ahead of it and 1 m to each side**. If a wall comes back first it was a crossing, and it takes the junction turn
+- Two missed ultrasonic echoes, one on each side, could set off a junction turn in a straight corridor
 - IR calibration got tape and floor the wrong way round when the tape was under only the middle sensors. **Calibration steps changed:** start centered on the line, sweep both ways so all four sensors cross the tape, and end on the line (README)
 - Section 9 and 10 header comments described the steering backwards (the code was right)
 

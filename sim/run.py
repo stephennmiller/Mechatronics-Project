@@ -153,12 +153,11 @@ def judge(maze, r, expect):
     if r["state"] == ERROR:
         problems.append(f"stopped at {r['endedAt']:.1f} s: {r['error']}")
     elif r["state"] == EXIT:
-        if not maze["exit"] or math.dist((r["x"], r["y"]), maze["exit"]) > maze["cell"]:
-            ends = [p for wall in maze["walls"] for p in wall]
-            half = maze["cell"] / 2
-            inside = all(min(p[i] for p in ends) + half < r["xy"[i]] < max(p[i] for p in ends) - half for i in (0, 1))
-            problems.append(f"at {r['endedAt']:.1f} s " + ("thought it was out, deep inside the maze" if inside else
-                                                          "came out in the wrong place and stopped there"))
+        ends = [p for wall in maze["walls"] for p in wall]
+        if ends and all(min(p[i] for p in ends) < r["xy"[i]] < max(p[i] for p in ends) for i in (0, 1)):
+            problems.append(f"at {r['endedAt']:.1f} s thought it was out, but was still inside the maze")
+        elif not maze["exit"] or math.dist((r["x"], r["y"]), maze["exit"]) > 1000:  # it drives on a little to be sure
+            problems.append(f"at {r['endedAt']:.1f} s came out in the wrong place and stopped there")
     elif r["goalAt"] < 0 and not problems:
         problems.append(f"never got there: still {STATES[r['state']]} after {r['endedAt']:.0f} s")
     return "; ".join(problems)

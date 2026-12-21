@@ -240,7 +240,10 @@ enum USIndex : uint8_t { US_FRONT = 0, US_LEFT = 1, US_RIGHT = 2, NUM_US_SENSORS
 #define WALL_CLOSE_THRESH    30   // "Wall is nearby" (cm)
 #define WALL_FAR_THRESH      50   // "Wall is far away" (cm)
 #define FRONT_OBSTACLE_DIST  15   // Front wall trigger distance (cm)
-#define EXIT_THRESHOLD      100   // Open space = maze exit (cm)
+#define EXIT_THRESHOLD      100   // Open space (cm). Open on every side = the exit, or a crossing with long arms
+#define EXIT_CONFIRM_MM     700   // Drive this far with every side open before calling it the exit. Must be
+                                  // longer than a corridor is wide. Needs 1.3 m clear ahead of the exit, 1 m each side
+#define CROSSING_MIN_MM     200   // An open stretch shorter than this is missed echoes, not a crossing
 #define DEBOUNCE_COUNT        3   // Wall-switch and junction debounce cycles
 #define WALL_TRANSITION_DEBOUNCE 5 // Consecutive readings before line->wall switch
 
@@ -755,6 +758,8 @@ JunctionStrategy junctionStrategy = STRATEGY_LEFT_WALL;
 uint8_t junctionCount = 0;  // Junction counter for STRATEGY_ALTERNATING
 uint8_t junctionDebounce = 0;              // Consecutive loops with both sides open
 Timer junctionCooldown = { 0, 0, false };  // Ignores junctions just after a junction turn
+float openMm = 0;                          // Length of the last stretch driven with every side open (see isExitFound())
+uint8_t closedLoops = DEBOUNCE_COUNT;      // Loops since every side was last open; DEBOUNCE_COUNT = not in an open stretch
 
 // --- IR Calibration State ---
 // Populated by calibrateIRSensors() at startup. If auto-calibration fails,
@@ -855,6 +860,8 @@ TurnDir getJunctionTurn() {
 void startTurn(TurnDir dir, RobotState afterState, unsigned long duration = TURN_90_DURATION) {
   pendingTurn = dir;
   returnState = afterState;
+  openMm = 0;  // What was open before the turn says nothing about the new direction
+  closedLoops = DEBOUNCE_COUNT;
 
   // Spin: one side forward, other side backward
   if (dir == TURN_LEFT) {
@@ -1247,17 +1254,32 @@ void followWall() {
   // a T if there is a wall ahead, a four-way if not. Both get the same turn.
   // Walls on both sides are a corridor. One open side is not a junction: Step 3
   // follows the remaining wall, straight past the opening.
-  // Raw readings beyond EXIT_THRESHOLD all round mean the exit. Don't count
-  // those loops: the filtered distances pass WALL_FAR_THRESH well before
-  // isExitFound() sees them pass EXIT_THRESHOLD, and the robot would turn there.
+  // Don't count loops with every side beyond EXIT_THRESHOLD: that may be the
+  // exit. Drive on until isExitFound() has seen enough, or the walls come back.
   bool bothSidesOpen = (distFiltered[US_LEFT]  > WALL_FAR_THRESH &&
                         distFiltered[US_RIGHT] > WALL_FAR_THRESH);
-  bool atExit = (dist[US_FRONT] > EXIT_THRESHOLD &&
-                 dist[US_LEFT]  > EXIT_THRESHOLD &&
-                 dist[US_RIGHT] > EXIT_THRESHOLD);
+  bool maybeExit = (closedLoops == 0);
   bool leavingJunction = !timerExpired(&junctionCooldown);
 
-  junctionDebounce = (bothSidesOpen && !atExit && !leavingJunction) ? junctionDebounce + 1 : 0;
+  // A wall beside the robot again after an open stretch: it was a crossing with
+  // long arms, and the robot has just driven across. Back into it and turn.
+  // Either side will do: at a slight angle one wall comes back well before the other.
+  bool wallBack = (dist[US_LEFT] < WALL_FAR_THRESH || dist[US_RIGHT] < WALL_FAR_THRESH);
+  // Just after a junction turn it is only the robot driving out of that junction.
+  if (wallBack && closedLoops >= DEBOUNCE_COUNT && openMm >= CROSSING_MIN_MM) {
+    openMm = 0;
+    if (!leavingJunction) {
+      junctionDebounce = 0;
+      timerStart(&junctionCooldown, JUNCTION_COOLDOWN_MS);
+      startBackupAndTurn(getJunctionTurn(), STATE_WALL_FOLLOWING);
+      return;
+    }
+  }
+
+  // The raw readings must agree: one missed echo on each side is enough to lift
+  // both filtered distances past WALL_FAR_THRESH for several loops.
+  bool rawSidesOpen = (dist[US_LEFT] > WALL_FAR_THRESH && dist[US_RIGHT] > WALL_FAR_THRESH);
+  junctionDebounce = (bothSidesOpen && rawSidesOpen && !maybeExit && !leavingJunction) ? junctionDebounce + 1 : 0;
   if (junctionDebounce >= DEBOUNCE_COUNT) {
     junctionDebounce = 0;
     timerStart(&junctionCooldown, JUNCTION_COOLDOWN_MS);
@@ -1451,16 +1473,34 @@ void switchToWallMode() {
 
 // isExitFound: Check if the robot has reached the maze exit.
 //
-// The exit is defined as open space in ALL three directions
-// (front, left, right) beyond EXIT_THRESHOLD cm. This means the
-// robot has left the walled portion of the maze entirely.
+// The exit is open space in ALL three directions (front, left, right)
+// beyond EXIT_THRESHOLD cm that lasts for EXIT_CONFIRM_MM of driving.
+// In the middle of a crossing with long arms every side is open too, but
+// the walls come back within a corridor's width (followWall() turns there).
 //
-// Returns true only when all three sensors agree - a single open
-// side (like passing a corridor opening) won't trigger this.
+// Uses the raw distances: the filtered ones lag, and after a turn they
+// still hold what the sensors saw in the old direction. A side that reads
+// short for fewer than DEBOUNCE_COUNT loops does not end the open stretch.
+//
+// Call once per loop while wall following: it keeps openMm up to date.
 bool isExitFound() {
-  return (distFiltered[US_FRONT] > EXIT_THRESHOLD &&
-          distFiltered[US_LEFT]  > EXIT_THRESHOLD &&
-          distFiltered[US_RIGHT] > EXIT_THRESHOLD);
+  static int32_t startTicks = 0;
+  int32_t ticks = odomTicks[0] + odomTicks[1];              // Twice the mean of the two sides
+  if (closedLoops >= DEBOUNCE_COUNT) startTicks = ticks;    // Not in an open stretch: one may start here
+  float drivenCm = (ticks - startTicks) * 0.05f * MM_PER_TICK;
+
+  // Ahead counts from where the stretch began, or a room wall 1.5 m past the exit would hide it
+  bool allOpen = (dist[US_FRONT] + drivenCm > EXIT_THRESHOLD &&
+                  dist[US_LEFT]  > EXIT_THRESHOLD &&
+                  dist[US_RIGHT] > EXIT_THRESHOLD);
+
+  if (allOpen) {
+    closedLoops = 0;
+    openMm = drivenCm * 10;
+  } else if (closedLoops < DEBOUNCE_COUNT) {
+    closedLoops++;
+  }
+  return allOpen && openMm >= EXIT_CONFIRM_MM;
 }
 
 // victoryBlink: Visual celebration when the maze is solved.

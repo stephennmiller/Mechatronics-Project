@@ -213,7 +213,7 @@ void exitIsFoundWithoutTurning(int extraLoops) {  // left and right are read on 
   bootIntoCorridor(CLEAR);
   for (int i = 0; i < extraLoops; i++) step();
   walls(CLEAR, CLEAR, CLEAR);
-  CHECK(runUntil(STATE_EXIT_FOUND, 2000) >= 0);
+  CHECK(runUntil(STATE_EXIT_FOUND, 4000) >= 0);
   CHECK(timesEntered(STATE_TURNING) == 0);
   CHECK(pwm[0] == 0 && pwm[1] == 0);
 }
@@ -223,7 +223,7 @@ void exitIsFoundReadingRightFirst() { exitIsFoundWithoutTurning(1); }
 void exitIsFoundWithThingsBesideIt() {  // tables or people 150 cm away: the filter passes 100 cm slowly
   bootIntoCorridor(CLEAR);
   walls(CLEAR, 150, 150);
-  CHECK(runUntil(STATE_EXIT_FOUND, 2000) >= 0);
+  CHECK(runUntil(STATE_EXIT_FOUND, 4000) >= 0);
   CHECK(timesEntered(STATE_TURNING) == 0);
 }
 
@@ -234,8 +234,114 @@ void oneShortFrontReadingAtTheExitIsIgnored() {
   wallFront = 90;
   step();
   wallFront = CLEAR;
-  CHECK(runUntil(STATE_EXIT_FOUND, 2000) >= 0);
+  CHECK(runUntil(STATE_EXIT_FOUND, 4000) >= 0);
   CHECK(timesEntered(STATE_TURNING) == 0);
+}
+
+// Nothing within 100 cm on any side looks like the exit. What tells them apart is that a crossing ends.
+void longCrossingIsAJunctionNotTheExit() {
+  bootIntoCorridor(CLEAR);
+  walls(CLEAR, CLEAR, CLEAR);
+  runFor(1500);  // about 50 cm, across a 60 cm corridor
+  CHECK(currentState == STATE_WALL_FOLLOWING);
+  walls(CLEAR, 25, 25);  // the far side
+  CHECK(runUntil(STATE_TURNING, 1000) >= 0);
+  CHECK(pendingTurn == TURN_LEFT);
+  runFor(3000);
+  CHECK(junctionCount == 1);
+  CHECK(currentState == STATE_WALL_FOLLOWING);
+}
+
+void longCrossingDrivenAtAnAngleIsAJunction() {  // one side's wall comes back well before the other's
+  bootIntoCorridor(CLEAR);
+  walls(CLEAR, CLEAR, CLEAR);
+  runFor(1200);
+  walls(CLEAR, 35, CLEAR);
+  CHECK(runUntil(STATE_TURNING, 1000) >= 0);
+  CHECK(junctionCount == 1);
+}
+
+void oneShortSideReadingAtTheExitIsIgnored() {
+  bootIntoCorridor(CLEAR);
+  walls(CLEAR, CLEAR, CLEAR);
+  runFor(1200);
+  wallLeft = 30;
+  step(); step();
+  wallLeft = CLEAR;
+  CHECK(runUntil(STATE_EXIT_FOUND, 1500) >= 0);  // about 1000 ms left: what it drove before still counts
+  CHECK(timesEntered(STATE_TURNING) == 0);
+}
+
+void drivingOutOfALongCrossingIsNotASecondOne() {
+  bootIntoCorridor(CLEAR);
+  walls(CLEAR, 80, 80);
+  CHECK(runUntil(STATE_TURNING, 1000) >= 0);
+  walls(CLEAR, CLEAR, CLEAR);
+  CHECK(runUntil(STATE_WALL_FOLLOWING, 1000) >= 0);
+  runFor(700);
+  walls(CLEAR, 25, 25);  // now in the arm it turned into
+  runFor(3000);          // well past the cooldown
+  CHECK(junctionCount == 1);
+  CHECK(timesEntered(STATE_TURNING) == 1);
+}
+
+void exitIsFoundWithAWallFurtherAhead() {  // 130 cm past the exit: more than EXIT_THRESHOLD, less than that plus the drive
+  bootIntoCorridor(CLEAR);
+  walls(130, CLEAR, CLEAR);
+  int32_t start = odomTicks[0];
+  for (int i = 0; i < 400 && currentState == STATE_WALL_FOLLOWING; i++) {
+    step();
+    wallFront = 130 - (odomTicks[0] - start) * MM_PER_TICK / 10;
+  }
+  CHECK(currentState == STATE_EXIT_FOUND);
+  CHECK(wallFront > FRONT_OBSTACLE_DIST);
+  CHECK(timesEntered(STATE_TURNING) == 0);
+}
+
+void oldReadingsAfterATurnAreNotTheExit() {
+  bootIntoCorridor(49);
+  walls(49, CLEAR, CLEAR);
+  CHECK(runUntil(STATE_TURNING, 1000) >= 0);
+  walls(CLEAR, CLEAR, CLEAR);  // facing the walls at an angle, the sensors hear nothing
+  CHECK(runUntil(STATE_WALL_FOLLOWING, 1000) >= 0);
+  walls(CLEAR, CLEAR, 49);  // the T's far wall is on the right, but the smoothed reading still says open
+  runFor(1000);
+  CHECK(currentState != STATE_EXIT_FOUND);
+}
+
+void drivingBeforeATurnDoesNotCountTowardsTheExit() {
+  bootIntoCorridor(CLEAR);
+  walls(CLEAR, CLEAR, CLEAR);
+  runFor(1500);
+  jammed[0] = true;  // so it backs up and turns, still hearing nothing on any side
+  CHECK(runUntil(STATE_TURNING, 1500) >= 0);
+  jammed[0] = false;
+  CHECK(runUntil(STATE_WALL_FOLLOWING, 1000) >= 0);
+  runFor(1200);
+  CHECK(currentState == STATE_WALL_FOLLOWING);
+}
+
+void wallEdgesFlickeringAtTheExitAreNotAJunction() {
+  bootIntoCorridor(CLEAR);
+  walls(CLEAR, CLEAR, CLEAR);
+  step(); step();
+  walls(CLEAR, CLEAR, 25);  // hears the end of the right wall twice more
+  step(); step(); step(); step();
+  walls(CLEAR, CLEAR, CLEAR);
+  CHECK(runUntil(STATE_EXIT_FOUND, 4000) >= 0);
+  CHECK(timesEntered(STATE_TURNING) == 0);
+}
+
+void missedEchoesInACorridorAreNotACrossing() {
+  bootIntoCorridor(CLEAR);
+  for (int i = 0; i < 5; i++) {
+    walls(CLEAR, CLEAR, CLEAR);
+    step(); step();  // one missed echo on each side
+    walls(CLEAR, 25, 25);
+    runFor(1500);
+  }
+  CHECK(currentState == STATE_WALL_FOLLOWING);
+  CHECK(junctionCount == 0);
 }
 
 void deadEndTurnsAround() {
@@ -279,6 +385,11 @@ const struct { const char* name; void (*run)(); } tests[] = {
   TEST(tJunctionTurnsOnce), TEST(fourWayTurnsOnceAndDrivesOut),
   TEST(exitIsFoundReadingLeftFirst), TEST(exitIsFoundReadingRightFirst),
   TEST(exitIsFoundWithThingsBesideIt), TEST(oneShortFrontReadingAtTheExitIsIgnored),
+  TEST(longCrossingIsAJunctionNotTheExit), TEST(longCrossingDrivenAtAnAngleIsAJunction),
+  TEST(oneShortSideReadingAtTheExitIsIgnored), TEST(drivingOutOfALongCrossingIsNotASecondOne),
+  TEST(exitIsFoundWithAWallFurtherAhead), TEST(oldReadingsAfterATurnAreNotTheExit),
+  TEST(drivingBeforeATurnDoesNotCountTowardsTheExit), TEST(missedEchoesInACorridorAreNotACrossing),
+  TEST(wallEdgesFlickeringAtTheExitAreNotAJunction),
   TEST(deadEndTurnsAround), TEST(stalledWheelInATurnIsCaught),
   TEST(tapeUnderOneMiddleSensorHigh), TEST(tapeUnderOneMiddleSensorLow),
   TEST(tapeUnderBothMiddleSensorsHigh), TEST(tapeUnderBothMiddleSensorsLow),
