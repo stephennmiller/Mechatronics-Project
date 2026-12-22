@@ -236,7 +236,7 @@ bool checkStuck();
 #define MAX_DISTANCE        200   // Max ultrasonic range (cm)
 // Named indices for ultrasonic sensor arrays (dist[], distFiltered[])
 enum USIndex : uint8_t { US_FRONT = 0, US_LEFT = 1, US_RIGHT = 2, NUM_US_SENSORS = 3 };
-#define WALL_SETPOINT      25.0   // Target wall-follow distance (cm)
+#define WALL_SETPOINT      25.0   // Distance to keep from a single wall until both have been in sight once (cm)
 #define WALL_CLOSE_THRESH    30   // "Wall is nearby" (cm)
 #define WALL_FAR_THRESH      50   // "Wall is far away" (cm)
 #define FRONT_OBSTACLE_DIST  15   // Front wall trigger distance (cm)
@@ -780,7 +780,7 @@ float distFiltered[NUM_US_SENSORS] = { MAX_DISTANCE, MAX_DISTANCE, MAX_DISTANCE 
 float lastPidOutput = 0;            // Last PID output (line or wall), for stuck detection
 
 // --- Wall Following State ---
-bool followRightWall = true; // Which wall the PID is tracking (true=right, false=left)
+bool followRightWall = true; // Which wall is the near one (true=right, false=left). At a corner the robot turns away from it
 int wallSwitchCounter = 0;   // Debounce counter for wall switching
 int wallTransitionCounter = 0; // Debounce counter for line->wall transition
 
@@ -1223,16 +1223,15 @@ void followLine() {
 // =====================================================
 // SECTION 10: WALL FOLLOWING
 //
-// Uses PID control to maintain a constant distance (WALL_SETPOINT)
-// from either the left or right wall. The robot dynamically selects
-// which wall to follow based on sensor readings.
+// Uses PID control to stay in the middle of the corridor. Where only one
+// wall is in sight, it keeps the distance it had in the middle.
 //
 // ALGORITHM FLOW (each call):
 //   1. Check for junctions (T, four-way, side opening) -> turn if found
 //   2. Check for front obstacle -> back up and turn if found
-//   3. Evaluate whether to switch which wall we're following
+//   3. Note which wall is the near one (decides which way to turn at a corner)
 //   4. Adjust speed for tight corridors
-//   5. Run PID on wall distance -> apply speed differential
+//   5. Run PID on the distance from the middle -> apply speed differential
 //
 // JUNCTION HANDLING:
 //   Turn direction at junctions is determined by junctionStrategy
@@ -1240,13 +1239,13 @@ void followLine() {
 //   which guarantees solving any simply-connected maze (no loops/islands).
 //
 // WALL SWITCHING:
-//   The robot tracks whichever wall is closest, with a debounce counter
-//   to prevent oscillation in corridors where both walls are similar
-//   distances. The PID is reset on switch to prevent integral carryover.
+//   The robot notes which wall is close while the other side is open, with
+//   a debounce counter, and turns away from that wall when it reaches a
+//   corner. The PID is reset on switch to prevent integral carryover.
 //
-// PID SIGN CONVENTION (right wall following):
-//   error = measured_distance - WALL_SETPOINT
-//   Positive error -> robot is too far from right wall -> steer right
+// PID SIGN CONVENTION:
+//   error = how far the robot is left of the middle (cm)
+//   Positive error -> steer right
 //   -> increase left speed, decrease right speed
 // =====================================================
 
@@ -1325,7 +1324,7 @@ void followWall() {
   }
 
   // --- Step 3: Dynamic wall selection with debounce ---
-  // The robot should follow whichever wall is closest. But we don't
+  // At a corner the robot turns away from the wall noted here. We don't
   // want to switch every cycle due to sensor noise, so we require
   // DEBOUNCE_COUNT consecutive readings before committing to a switch.
   //
@@ -1365,38 +1364,32 @@ void followWall() {
   int speed = (distFiltered[US_LEFT] < WALL_CLOSE_THRESH && distFiltered[US_RIGHT] < WALL_CLOSE_THRESH)
               ? SLOW_SPEED : BASE_SPEED;
 
-  // --- Step 5: PID wall distance control ---
-  // Measure distance to the wall we're following
-  float wallDist = followRightWall ? distFiltered[US_RIGHT] : distFiltered[US_LEFT];
+  // --- Step 5: PID steering ---
+  // Between two walls, steer for the middle, however wide the corridor is. Next to
+  // one wall, keep the distance that was the middle when both were last in sight.
+  static float halfGap = WALL_SETPOINT;
+  float left = distFiltered[US_LEFT], right = distFiltered[US_RIGHT];
+  bool leftWall  = left  < WALL_FAR_THRESH && dist[US_LEFT]  < WALL_FAR_THRESH;
+  bool rightWall = right < WALL_FAR_THRESH && dist[US_RIGHT] < WALL_FAR_THRESH;
 
-  // In or leaving a junction there may be no wall to follow. The PID would
-  // saturate and swing the robot into the opening, so drive straight instead.
-  if ((bothSidesOpen || leavingJunction) && wallDist > WALL_FAR_THRESH) {
+  // In or leaving a junction there may be no wall at all: drive straight
+  if (!leftWall && !rightWall) {
     pidReset(&pidWall);
     lastPidOutput = 0;
     driveTank(speed, speed);
     return;
   }
 
-  float error = wallDist - WALL_SETPOINT;
+  if (leftWall && rightWall) halfGap = (left + right) / 2;
+  float error = rightWall ? right - halfGap : halfGap - left;
+  // shortcut: just after a turn the D term reacts to the smoothed distance still settling and can swing the
+  // robot towards the open side. Leaving D out until then made slow motors worse; fix the timed turns first.
   float output = pidCompute(&pidWall, error);
   lastPidOutput = output;
 
-  // Apply correction. In skid-steer, the robot turns toward the SLOWER side.
-  // The sign is mirrored depending on which wall we're following so that
-  // positive PID output always steers toward the followed wall.
-  int leftSpeed, rightSpeed;
-  if (followRightWall) {
-    // Right wall: positive error (too far from wall) -> steer RIGHT toward wall
-    // Faster left + slower right -> robot turns right
-    leftSpeed  = constrain(speed + (int)output, 0, 255);
-    rightSpeed = constrain(speed - (int)output, 0, 255);
-  } else {
-    // Left wall: positive error (too far from wall) -> steer LEFT toward wall
-    // Slower left + faster right -> robot turns left
-    leftSpeed  = constrain(speed - (int)output, 0, 255);
-    rightSpeed = constrain(speed + (int)output, 0, 255);
-  }
+  // In skid-steer, the robot turns toward the SLOWER side
+  int leftSpeed  = constrain(speed + (int)output, 0, 255);
+  int rightSpeed = constrain(speed - (int)output, 0, 255);
   driveTank(leftSpeed, rightSpeed);
 
   // Throttled debug output (every 200ms)
@@ -1404,7 +1397,8 @@ void followWall() {
     static unsigned long lastWallPrint = 0;
     if (millis() - lastWallPrint > 200) {
       Serial.print("WALL ");    Serial.print(followRightWall ? "R" : "L");
-      Serial.print(" d=");      Serial.print(wallDist, 0);
+      Serial.print(" l=");      Serial.print(left, 0);
+      Serial.print(" r=");      Serial.print(right, 0);
       Serial.print(" err=");    Serial.print(error, 1);
       Serial.print(" out=");    Serial.print(output, 0);
       Serial.print(" L=");      Serial.print(leftSpeed);

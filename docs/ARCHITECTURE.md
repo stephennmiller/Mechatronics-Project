@@ -55,6 +55,10 @@ If the retry counter reaches 2 without the robot making meaningful progress, the
 
 The distance snapshot and PID saturation timer are captured fresh whenever the robot transitions into `LINE_FOLLOWING` or `WALL_FOLLOWING` from a state where stuck detection is not active. This prevents false positives during turns and backup maneuvers, where the robot is intentionally moving but the filtered distances may not change significantly.
 
+## Steering between walls
+
+With a wall in sight on both sides, the robot steers for the middle, however wide the corridor is. Beside a single wall it keeps the distance it had in the middle, so it does not swerve when the other wall ends. `WALL_SETPOINT` (25 cm) is only used until both walls have been in sight once. With no wall on either side it drives straight.
+
 ## Junctions
 
 In `WALL_FOLLOWING`, a junction is open (more than `WALL_FAR_THRESH`, 50 cm) on both sides for `JUNCTION_ENTRY_MM` (200 mm) of driving: a T if there is a wall ahead, a four-way if not. The side sensors are ahead of the wheels, so at the first open reading the robot itself is still in the corridor and would clip the walls if it turned there. `junctionStrategy` picks the turn. Walls on both sides are a corridor. With only one side open, `STRATEGY_LEFT_WALL` turns left into an opening on the left and drives straight past one on the right, which it takes on the way back if straight on was a dead end. `STRATEGY_RIGHT_WALL` is the mirror image. The other two strategies pass every opening on one side. The sensor on the turning side must have seen a wall once before, so a dead or unplugged one is not taken for an opening. For the same reason the robot drives past an opening right where the tape ends. The raw side readings must agree with the filtered ones, so a missed echo does not look like a junction.

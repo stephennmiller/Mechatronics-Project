@@ -539,12 +539,95 @@ void tapeUnderBothMiddleSensorsLow()  { calibratesFrom(0, 1, 1, 0, false); }
 void tapeUnderAllSensorsHigh() { calibratesFrom(1, 1, 1, 1, true); }
 void tapeUnderAllSensorsLow()  { calibratesFrom(1, 1, 1, 1, false); }
 
+// --- Steering between the walls ---
+
+struct Steering { int mostLeft = 0, mostRight = 0; };  // the largest PWM difference each way
+
+Steering steeringOver(unsigned long ms) {
+  Steering seen;
+  unsigned long until = clockUs + ms * 1000;
+  while (clockUs < until) {
+    step();
+    seen.mostRight = std::max(seen.mostRight, pwm[0] - pwm[1]);
+    seen.mostLeft = std::max(seen.mostLeft, pwm[1] - pwm[0]);
+  }
+  return seen;
+}
+
+Steering steeringBetween(int left, int right) {  // once the smoothed readings have settled
+  bootIntoCorridor(CLEAR);
+  walls(CLEAR, left, right);
+  runFor(1500);
+  return steeringOver(500);
+}
+
+void nearTheLeftWallSteersRight() {  // a 40 cm corridor: 25 cm from the right wall is not the middle
+  Steering s = steeringBetween(3, 26);
+  CHECK(s.mostRight > 50 && s.mostLeft == 0);
+}
+
+void nearTheRightWallSteersLeft() {
+  Steering s = steeringBetween(26, 3);
+  CHECK(s.mostLeft > 50 && s.mostRight == 0);
+}
+
+void middleOfANarrowCorridorDrivesStraight() {
+  Steering s = steeringBetween(14, 14);
+  CHECK(s.mostLeft < 5 && s.mostRight < 5);
+}
+
+void middleOfAWideCorridorDrivesStraight() {
+  Steering s = steeringBetween(29, 29);
+  CHECK(s.mostLeft < 5 && s.mostRight < 5);
+}
+
+void keepsItsDistanceWhenOneWallEnds() {
+  steeringBetween(14, 14);
+  wallRight = CLEAR;
+  Steering s = steeringOver(1000);
+  CHECK(currentState == STATE_WALL_FOLLOWING);
+  CHECK(s.mostLeft < 5 && s.mostRight < 5);
+}
+
+void wallBehindAnOpeningIsNotFollowed() {  // 60 cm away, so the smoothed reading takes a while to pass WALL_FAR_THRESH
+  steeringBetween(14, 14);
+  wallRight = 60;
+  Steering s = steeringOver(1000);
+  CHECK(s.mostLeft < 5 && s.mostRight < 5);
+}
+
+void driftingFromTheOnlyWallIsCorrected() {  // on the left; the middle was 14 cm away
+  steeringBetween(14, 14);
+  walls(CLEAR, 9, CLEAR);
+  runFor(1000);
+  Steering s = steeringOver(500);
+  CHECK(s.mostRight > 50 && s.mostLeft == 0);
+  wallLeft = 19;
+  runFor(1000);
+  s = steeringOver(500);
+  CHECK(s.mostLeft > 50 && s.mostRight == 0);
+}
+
+void deadRightSensorFollowsTheLeftWall() {  // never saw both walls, so it aims for WALL_SETPOINT
+  boot();
+  for (bool& t : tape) t = false;
+  walls(CLEAR, (int)WALL_SETPOINT, CLEAR);
+  runUntil(STATE_WALL_FOLLOWING, 2000);
+  runFor(1500);
+  Steering s = steeringOver(500);
+  CHECK(currentState == STATE_WALL_FOLLOWING);
+  CHECK(s.mostLeft < 5 && s.mostRight < 5);
+}
+
 // Each test gets its own process, because the sketch keeps state in function statics.
 #define TEST(f) {#f, f}
 const struct { const char* name; void (*run)(); } tests[] = {
   TEST(openLineMazeIsNotStuck), TEST(lineBesideOneSteadyWallIsNotStuck), TEST(lostLineWithJammedWheelsIsStuck),
   TEST(wheelsSlippingAgainstAWallIsStuck), TEST(stalledWheelOnTheLineIsCaughtFast),
   TEST(longCorridorIsDrivenStraight), TEST(jammedInACorridorIsStuck), TEST(oneJammedSideInACorridorIsStuck),
+  TEST(nearTheLeftWallSteersRight), TEST(nearTheRightWallSteersLeft), TEST(middleOfANarrowCorridorDrivesStraight),
+  TEST(middleOfAWideCorridorDrivesStraight), TEST(keepsItsDistanceWhenOneWallEnds),
+  TEST(wallBehindAnOpeningIsNotFollowed), TEST(driftingFromTheOnlyWallIsCorrected), TEST(deadRightSensorFollowsTheLeftWall),
   TEST(openingOnTheRightIsPassed), TEST(openingOnTheLeftIsTaken),
   TEST(rightHandRuleTakesOpeningsOnTheRight), TEST(alternatingPassesSideOpenings), TEST(randomPassesSideOpenings),
   TEST(deadLeftSensorIsNotAnOpening), TEST(shortGapOnTheLeftIsNotAnOpening), TEST(halfTheLeftEchoesMissedIsNotAnOpening),
