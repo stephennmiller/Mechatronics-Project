@@ -963,6 +963,15 @@ void silentVisitorDoesNotBlockTheNext() {
   CHECK(has(download(), "# stopped: x\n"));
 }
 
+void longStopReasonIsCutShort() {  // or it would write past the end of logText
+  boot();
+  static const std::string reason(600, 'x');
+  enterErrorState(reason.c_str());
+  std::string s = download();
+  CHECK(has(s, ("\n# stopped: " + std::string(100, 'x') + "\n# run_ms=").c_str()));
+  CHECK(s.size() < sizeof(logText));  // one row, so one buffer
+}
+
 void visitorWhoLeavesIsDropped() {  // on the board each failed send can take seconds
   boot();
   runFor(100000);
@@ -1017,6 +1026,7 @@ const struct { const char* name; void (*run)(); } tests[] = {
   TEST(longRunKeepsTheNewestRows), TEST(statsAreCounted),
   TEST(wifiStaysOffWhileDriving), TEST(exitLogIsServed), TEST(fullLogIsServedWhole), TEST(setupFaultIsServed),
   TEST(noAccessPointIsTriedOnce), TEST(silentVisitorDoesNotBlockTheNext), TEST(visitorWhoLeavesIsDropped),
+  TEST(longStopReasonIsCutShort),
   TEST(logCanBeDownloadedTwice),
 };
 

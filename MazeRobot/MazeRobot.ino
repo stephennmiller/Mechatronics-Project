@@ -1716,7 +1716,7 @@ void serveRunLog() {
   // A failed one means the visitor has gone, and the rest would fail as slowly.
   const int size = sizeof(logText);
   uint32_t rows = logCount < RUN_LOG_ROWS ? logCount : RUN_LOG_ROWS;
-  int n = snprintf(logText, size, "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n# stopped: %s\n# ", stopReason);
+  int n = snprintf(logText, size, "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n# stopped: %.100s\n# ", stopReason);  // .100: a longer reason could overflow logText
   n += statsLine(logText + n, size - n, runStats);
   n += snprintf(logText + n, size - n, "\n# rows %lu of %lu\n%s", (unsigned long)rows, (unsigned long)logCount, LOG_COLUMNS);
   bool sent = true;
