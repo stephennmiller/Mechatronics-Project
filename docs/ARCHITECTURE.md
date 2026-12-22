@@ -70,7 +70,9 @@ When all three raw readings are beyond `EXIT_THRESHOLD` (100 cm), the robot is e
 
 The distance ahead counts from where the open stretch began, so a room wall 1.3 m or more past the exit does not hide it. A closer one looks like a T-junction, and the robot turns. A turn starts the measurement again.
 
-For `JUNCTION_COOLDOWN_MS` after the turn starts, new junctions are ignored. While both sides are open or the cooldown is running, the robot drives straight if the wall it was following is out of range.
+A wall closer than `FRONT_OBSTACLE_DIST` (15 cm) ahead stops the robot before any of this is settled: it backs up and turns to the side that is open. If both sides have been open for `JUNCTION_MIN_MM` (100 mm) of driving, it is a T whose far wall came before the drive-in ended, as it does in corridors narrower than about 45 cm, and the robot makes the junction turn. One missed echo at a corner also reads as both sides open, but only for a loop or two, which is what the distance is for. With walls on both sides, or while `JUNCTION_COOLDOWN_MS` is running (the open side is then the junction the robot has just turned in), it turns away from the wall it last noted as the near one.
+
+For `JUNCTION_COOLDOWN_MS` after the turn starts, new junctions are ignored. Steering is the same as anywhere else: on whichever walls are in sight, and straight ahead while there are none.
 
 ## File Layout
 

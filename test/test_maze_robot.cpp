@@ -237,6 +237,111 @@ void tightTJunctionTurnsWithoutBackingUp() {  // 40 cm corridor: 37 cm ahead as 
   CHECK(timesEntered(STATE_BACKING_UP) == 0);
 }
 
+// A T in a 40 cm corridor: the far wall is 32 cm ahead as the sides open, too near to drive JUNCTION_ENTRY_MM in.
+// The right side opens a few loops before the left, as it does when the robot is at a slight angle.
+void driveIntoATightT() {
+  bootIntoCorridor(32);
+  float start = drivenMm();
+  wallRight = CLEAR;
+  for (int i = 0; i < 400 && currentState == STATE_WALL_FOLLOWING; i++) {
+    if (i == 6) wallLeft = CLEAR;
+    step();
+    wallFront = 32 - (drivenMm() - start) / 10;
+  }
+}
+
+void frontWallInATightTTurnsLeft() {
+  driveIntoATightT();
+  CHECK(currentState == STATE_BACKING_UP);  // stopped by the wall, not by the drive-in
+  CHECK(runUntil(STATE_TURNING, 1000) >= 0);
+  CHECK(pendingTurn == TURN_LEFT);          // the left-hand rule, whichever wall it last had beside it
+}
+
+void tightTIsLeftWithoutASecondTurn() {
+  driveIntoATightT();
+  CHECK(runUntil(STATE_TURNING, 1000) >= 0);
+  CHECK(runUntil(STATE_WALL_FOLLOWING, 1000) >= 0);
+  walls(CLEAR, CLEAR, 25);  // facing down the cross corridor, with the stem still open on one side
+  runFor(800);              // for about 27 cm, further than the drive-in
+  walls(CLEAR, 25, 25);
+  runFor(3000);
+  CHECK(junctionCount == 1);
+  CHECK(timesEntered(STATE_TURNING) == 1);
+}
+
+// A corner in an 80 cm corridor: the walls are 35 cm to each side, too far for the robot to note which one it
+// is nearer, and the far wall is 66 cm ahead as the side opens. Returns with the robot stopped by that wall.
+void driveIntoAWideCorner(int& openSide) {
+  walls(CLEAR, 35, 35);
+  runFor(500);
+  openSide = CLEAR;
+  float start = drivenMm();
+  for (int i = 0; i < 600 && currentState == STATE_WALL_FOLLOWING; i++) {
+    step();
+    wallFront = 66 - (drivenMm() - start) / 10;
+  }
+  CHECK(currentState == STATE_BACKING_UP);
+  CHECK(runUntil(STATE_TURNING, 1000) >= 0);
+}
+
+void frontWallAtAWideRightCornerTurnsRight() {
+  bootIntoCorridor(CLEAR);
+  driveIntoAWideCorner(wallRight);
+  CHECK(pendingTurn == TURN_RIGHT);
+}
+
+void frontWallAtAWideLeftCornerTurnsLeft() {
+  bootIntoCorridor(CLEAR);
+  junctionStrategy = STRATEGY_ALTERNATING;  // passes openings on one side, so only the far wall stops it
+  wallRight = CLEAR;                         // one on the right, passed: the left wall is now the one it has noted
+  runFor(500);
+  CHECK(!followRightWall);
+  driveIntoAWideCorner(wallLeft);
+  CHECK(pendingTurn == TURN_LEFT);
+}
+
+// A right corner with the last left echo before the far wall stops the robot missed: for a loop or two both
+// sides read open, as they do at a T. The left-hand rule would then turn left, into the wall.
+void oneMissedEchoAtACornerIsNotATJunction() {
+  bootIntoCorridor(CLEAR);
+  runFor(500);
+  wallRight = CLEAR;
+  float start = drivenMm();
+  int missedLoops = 0;
+  for (int i = 0; i < 2000 && currentState == STATE_WALL_FOLLOWING; i++) {
+    wallFront = 48 - (drivenMm() - start) / 10;
+    float next = distFiltered[US_FRONT] + US_ALPHA * (wallFront - distFiltered[US_FRONT]);  // after this loop
+    bool lastTwoLoops = next + US_ALPHA * (wallFront - next) < FRONT_OBSTACLE_DIST;         // and after the one that follows
+    wallLeft = lastTwoLoops ? CLEAR : 25;
+    missedLoops += lastTwoLoops;
+    step();
+  }
+  CHECK(missedLoops <= 2);                 // the sides are read on alternate loops: one left echo at most
+  CHECK(dist[US_LEFT] > WALL_FAR_THRESH);  // and it is the reading the robot has as it stops
+  CHECK(runUntil(STATE_TURNING, 1000) >= 0);
+  CHECK(pendingTurn == TURN_RIGHT);
+}
+
+// Just after a junction turn the open side is the junction itself: the corridor the robot came along, or the
+// arm it did not take. A wall ahead that soon means the turn ended short, and the way on is further round.
+void openSideWhileLeavingAJunctionIsNotTurnedInto() {
+  bootIntoCorridor(CLEAR);
+  runFor(500);
+  wallLeft = CLEAR;  // an opening on the left, which the left-hand rule takes
+  CHECK(runUntil(STATE_TURNING, 2000) >= 0);
+  CHECK(pendingTurn == TURN_LEFT);
+  unsigned long turnedAt = millis();
+  CHECK(runUntil(STATE_WALL_FOLLOWING, 1000) >= 0);
+  walls(40, 40, CLEAR);  // the corridor it left is still open on the right
+  for (int i = 0; i < 100 && distFiltered[US_LEFT] > WALL_FAR_THRESH; i++) step();
+  wallFront = 10;
+  CHECK(runUntil(STATE_BACKING_UP, 1000) >= 0);
+  CHECK(millis() - turnedAt < JUNCTION_COOLDOWN_MS);
+  CHECK(distFiltered[US_LEFT] < WALL_FAR_THRESH && distFiltered[US_RIGHT] > WALL_FAR_THRESH);
+  CHECK(runUntil(STATE_TURNING, 1000) >= 0);
+  CHECK(pendingTurn == TURN_LEFT);
+}
+
 void shortGapOnBothSidesIsNotAJunction() {
   bootIntoCorridor(CLEAR);
   walls(80, 80, 80);
@@ -632,6 +737,9 @@ const struct { const char* name; void (*run)(); } tests[] = {
   TEST(rightHandRuleTakesOpeningsOnTheRight), TEST(alternatingPassesSideOpenings), TEST(randomPassesSideOpenings),
   TEST(deadLeftSensorIsNotAnOpening), TEST(shortGapOnTheLeftIsNotAnOpening), TEST(halfTheLeftEchoesMissedIsNotAnOpening),
   TEST(tJunctionTurnsOnce), TEST(junctionIsEnteredBeforeTurning), TEST(tightTJunctionTurnsWithoutBackingUp),
+  TEST(frontWallInATightTTurnsLeft), TEST(tightTIsLeftWithoutASecondTurn),
+  TEST(frontWallAtAWideRightCornerTurnsRight), TEST(frontWallAtAWideLeftCornerTurnsLeft),
+  TEST(oneMissedEchoAtACornerIsNotATJunction), TEST(openSideWhileLeavingAJunctionIsNotTurnedInto),
   TEST(shortGapOnBothSidesIsNotAJunction), TEST(halfTheEchoesMissedIsNotAJunction), TEST(lineDriveDoesNotCountAsTheDriveIn),
   TEST(aTurnStartsTheDriveInAgain),
   TEST(oneShortFrontReadingFurtherOutIsIgnored), TEST(fourWayTurnsOnceAndDrivesOut),

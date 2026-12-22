@@ -246,6 +246,8 @@ enum USIndex : uint8_t { US_FRONT = 0, US_LEFT = 1, US_RIGHT = 2, NUM_US_SENSORS
 #define CROSSING_MIN_MM     200   // An open stretch shorter than this is missed echoes, not a crossing
 #define JUNCTION_ENTRY_MM   200   // Drive this far into a junction before turning, so it turns near the middle (suits
                                   // 50-60 cm corridors, try 300 for 70-80 cm). Raise it if the tail clips the corridor, lower it if the nose hits the far wall
+#define JUNCTION_MIN_MM     100   // A wall ahead with both sides open is a T only if they stayed open this far
+                                  // (less is a missed echo at a corner). Lower it if a T in a narrow corridor gets the wrong turn
 #define DEBOUNCE_COUNT        3   // Consecutive loops before a wall switch, or before an open stretch has ended
 #define WALL_TRANSITION_DEBOUNCE 5 // Consecutive readings before line->wall switch
 
@@ -780,7 +782,7 @@ float distFiltered[NUM_US_SENSORS] = { MAX_DISTANCE, MAX_DISTANCE, MAX_DISTANCE 
 float lastPidOutput = 0;            // Last PID output (line or wall), for stuck detection
 
 // --- Wall Following State ---
-bool followRightWall = true; // Which wall is the near one (true=right, false=left). At a corner the robot turns away from it
+bool followRightWall = true; // Which wall is the near one (true=right, false=left). followWall() Step 2 falls back on it
 int wallSwitchCounter = 0;   // Debounce counter for wall switching
 int wallTransitionCounter = 0; // Debounce counter for line->wall transition
 
@@ -1229,7 +1231,7 @@ void followLine() {
 // ALGORITHM FLOW (each call):
 //   1. Check for junctions (T, four-way, side opening) -> turn if found
 //   2. Check for front obstacle -> back up and turn if found
-//   3. Note which wall is the near one (decides which way to turn at a corner)
+//   3. Note which wall is the near one (the fallback for step 2)
 //   4. Adjust speed for tight corridors
 //   5. Run PID on the distance from the middle -> apply speed differential
 //
@@ -1240,8 +1242,9 @@ void followLine() {
 //
 // WALL SWITCHING:
 //   The robot notes which wall is close while the other side is open, with
-//   a debounce counter, and turns away from that wall when it reaches a
-//   corner. The PID is reset on switch to prevent integral carryover.
+//   a debounce counter. Step 2 turns away from that wall when the side
+//   readings do not show which way is open. The PID is reset on switch to
+//   prevent integral carryover.
 //
 // PID SIGN CONVENTION:
 //   error = how far the robot is left of the middle (cm)
@@ -1291,7 +1294,8 @@ void followWall() {
   bool inJunction = (bothSidesOpen && rawSidesOpen) || handOpen;
   int32_t ticks = odomTicks[0] + odomTicks[1];
   if (!inJunction || leavingJunction) junctionTicks = ticks;  // Not in a junction, or not yet
-  if (!maybeExit && (ticks - junctionTicks) * 0.5f * MM_PER_TICK >= JUNCTION_ENTRY_MM) {
+  float drivenIn = (ticks - junctionTicks) * 0.5f * MM_PER_TICK;  // mm into the junction so far
+  if (!maybeExit && drivenIn >= JUNCTION_ENTRY_MM) {
     timerStart(&junctionCooldown, JUNCTION_COOLDOWN_MS);
     startTurn(getJunctionTurn(), STATE_WALL_FOLLOWING);
     return;
@@ -1312,19 +1316,29 @@ void followWall() {
   }
 
   // --- Step 2: Front obstacle avoidance ---
-  // If a wall is directly ahead and too close, back up first
-  // (to create clearance) then turn away from the followed wall.
+  // If a wall is directly ahead and too close, back up first (to create
+  // clearance), then turn to the side that is open. With both sides open it is
+  // a T whose far wall came before the drive-in ended (corridors under about
+  // 45 cm): the junction turn. They must have been open for JUNCTION_MIN_MM,
+  // because one missed echo at a corner looks the same. With walls on both
+  // sides, or just after a junction turn (the open side is then the junction
+  // itself), it turns away from the wall noted in Step 3.
   if (distFiltered[US_FRONT] < FRONT_OBSTACLE_DIST) {
-    // Turn away from the wall we're following:
-    //   Following right wall -> turn left (away from right)
-    //   Following left wall  -> turn right (away from left)
+    bool leftOpen  = distFiltered[US_LEFT]  > WALL_FAR_THRESH;
+    bool rightOpen = distFiltered[US_RIGHT] > WALL_FAR_THRESH;
     TurnDir dir = followRightWall ? TURN_LEFT : TURN_RIGHT;
+    if (leftOpen && rightOpen && drivenIn >= JUNCTION_MIN_MM) {  // drivenIn is 0 just after a junction turn
+      timerStart(&junctionCooldown, JUNCTION_COOLDOWN_MS);
+      dir = getJunctionTurn();
+    } else if (leftOpen != rightOpen && !leavingJunction) {
+      dir = leftOpen ? TURN_LEFT : TURN_RIGHT;
+    }
     startBackupAndTurn(dir, STATE_WALL_FOLLOWING);
     return;
   }
 
   // --- Step 3: Dynamic wall selection with debounce ---
-  // At a corner the robot turns away from the wall noted here. We don't
+  // Step 2 turns away from the wall noted here when it cannot tell which side is open. We don't
   // want to switch every cycle due to sensor noise, so we require
   // DEBOUNCE_COUNT consecutive readings before committing to a switch.
   //

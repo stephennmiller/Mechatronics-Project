@@ -195,6 +195,7 @@ Tune these values in **Section 3** of `MazeRobot.ino`:
 | `TRIM_*` | If the robot drifts, adjust per-motor offsets (+/- 30). |
 | `TURN_90_DURATION` | Run a turn test and adjust until the robot turns exactly 90 degrees. |
 | `JUNCTION_ENTRY_MM` | How far to drive into a junction before turning (200, for 50-60 cm corridors; try 300 for 70-80 cm). Raise it if the tail clips the corridor walls, lower it if the nose hits the far wall. Calibrate `TURN_90_DURATION` first. |
+| `JUNCTION_MIN_MM` | How far both sides must stay open before a wall ahead counts as a T-junction (100). Lower it if the robot takes the wrong turn at a T in corridors narrower than 45 cm. |
 | `EXIT_CONFIRM_MM` | How far to drive in the open before calling it the exit (700). Keep it longer than your corridors are wide. |
 | `KP/KI/KD_LINE/WALL` | Start with Kp only, increase until oscillation, back off 20%, then add Kd and Ki. |
 

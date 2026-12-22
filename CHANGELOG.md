@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `JUNCTION_ENTRY_MM` (Section 3, 200 mm): how far the robot drives into a junction before it turns
 - `EXIT_CONFIRM_MM` (700 mm) and `CROSSING_MIN_MM` (200 mm) in Section 3, for telling the exit from a crossing
 - `JUNCTION_COOLDOWN_MS` (Section 3, 1500 ms): junctions are ignored for this long after a junction turn starts
+- `JUNCTION_MIN_MM` (Section 3, 100 mm): how far both sides must stay open before a wall ahead counts as a T-junction
 
 ### Changed
 
@@ -38,6 +39,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The robot turned at the edge of a junction, as soon as the side sensors saw it, and clipped the walls or drove back the way it came. It now drives `JUNCTION_ENTRY_MM` in first
 - The robot stopped inside the maze, thinking it was out, at crossings with long arms and just after some junction turns. It now drives `EXIT_CONFIRM_MM` with every side open before it stops, so **it stops about 70 cm past the exit and needs 1.3 m clear ahead of it and 1 m to each side**. If a wall comes back first it was a crossing, and it takes the junction turn
 - Two missed ultrasonic echoes, one on each side, could set off a junction turn in a straight corridor
+- Stopped by a wall ahead, the robot turned away from the wall it had last noted beside it. That note says nothing at a T, and is never made in corridors wider than about 60 cm, so it could turn the wrong way at a T in a 40 cm corridor (where the far wall comes before the drive-in ends) and at corners in 80 cm corridors. It now turns to the side that is open, and makes the junction turn when both are
 - IR calibration got tape and floor the wrong way round when the tape was under only the middle sensors. **Calibration steps changed:** start centered on the line, sweep both ways so all four sensors cross the tape, and end on the line (README)
 - Section 9 and 10 header comments described the steering backwards (the code was right)
 
