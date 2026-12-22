@@ -6,7 +6,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [v3.0.0](https://github.com/stephennmiller/Mechatronics-Project/releases/tag/v3.0.0) - 2026-12-22 ([#50](https://github.com/stephennmiller/Mechatronics-Project/pull/50), [#51](https://github.com/stephennmiller/Mechatronics-Project/pull/51), [#52](https://github.com/stephennmiller/Mechatronics-Project/pull/52), [#53](https://github.com/stephennmiller/Mechatronics-Project/pull/53), [#54](https://github.com/stephennmiller/Mechatronics-Project/pull/54), [#55](https://github.com/stephennmiller/Mechatronics-Project/pull/55))
 
 ### Added
 
@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Wiring: battery divider R1 30 kΩ → 56 kΩ.** Fit it together with this firmware. New firmware with 30 kΩ never sees a low pack; old firmware with 56 kΩ reads a full pack as about 5.1 V and goes to the error state
+- **Wiring:** the 10 kΩ pull-downs on ENA and ENB (R5, R6) sit on the proto shield, not at the L298N, where ENA and ENB have no GND pin nearby (`docs/SHIELD_BUILD.md`)
 - The battery is read against the R4's internal 1.43 V reference instead of the 5 V rail, which sags in a stall and made the pack read high. Trim `BATT_VREF` once against a meter, using the new `BATT` debug line
 - `VOLTAGE_THRESHOLD` 6.5 → 6.8 V (3.4 V per cell), to keep VIN above the R4's 6 V minimum when a stall sags the pack
 - `TURN_SPEED` 75 → 180 and `BACKUP_SPEED` 75 → 110. At 75 the four TT motors (through the L298N on 2S) give under half the torque a ~1 kg skid-steer needs to scrub round in a spin turn, and backing up may not start on a low battery. `TURN_90_DURATION` must be recalibrated on the floor
