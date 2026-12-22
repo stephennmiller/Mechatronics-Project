@@ -247,6 +247,8 @@ If you end a run yourself, make the robot stop with a fault first: hold the whee
 
 Anyone nearby can read the log. Nobody can control the robot over Wi-Fi, and the robot does not use Wi-Fi while it drives.
 
+The reset button clears the log but does not turn the network off. `MazeRobot` can then stay in the phone's list while the robot drives, but the page loads only once the robot has stopped. If the phone has dropped off the network by then, join it again.
+
 The first lines say why it stopped and sum up the run:
 
 | Name | Meaning |
