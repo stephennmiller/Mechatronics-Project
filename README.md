@@ -239,8 +239,8 @@ Tune these values in **Section 3** of `MazeRobot.ino`:
 
 The robot notes what it sees and does while it drives. When it has stopped, at the exit or because of a fault, it opens its own Wi-Fi network:
 
-1. On your phone, join the network `MazeRobot`. It has no password. If the phone says there is no internet, stay connected.
-2. Open `http://192.168.4.1`. Reload the page to get the same log again.
+1. On your phone, join the network `MazeRobot`. It has no password. If it is not in the list, turn the phone's Wi-Fi off and on. If the phone says there is no internet, stay connected.
+2. Open `http://192.168.4.1`. A full log takes about 2.5 seconds. Reload the page to get the same log again.
 3. Save the page, then switch the robot off. The log is only in memory, so it goes with the power, and Wi-Fi keeps draining the pack until then.
 
 If you end a run yourself, make the robot stop with a fault first: hold the wheels on both sides until the error light comes on. That should take a few seconds, but it has not been tried on the robot yet. If you just switch it off, the log is gone.
