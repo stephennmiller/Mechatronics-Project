@@ -48,6 +48,7 @@
 #include <Arduino_LED_Matrix.h>
 #include <Wire.h>
 #include <FspLinkIrq.h>   // getIrqIndexFromPin(): encoder interrupt self-check
+#include "PlaceNet.h"      // placeOf(): neural network that guesses where in the maze the robot is
 
 // Forward declarations to prevent Arduino auto-prototype errors.
 // The Arduino preprocessor generates function prototypes at the top
@@ -312,6 +313,11 @@ static_assert(8.4 * DIVIDER_R2 / (DIVIDER_R1 + DIVIDER_R2) < BATT_VREF, "Divider
 // included), so the robot drives out instead of seeing the same one again. Tune with
 // BASE_SPEED: it should cover the turn plus about one corridor width of driving.
 #define JUNCTION_COOLDOWN_MS 1500
+
+// -- Place Network --
+// The network was trained on readings this far apart (8 of them: 0.4 s, about 13 cm
+// at BASE_SPEED). After changing this, run ml/train.py again.
+#define PLACE_EVERY_MS       50
 
 // =====================================================
 // SECTION 4: TYPE DEFINITIONS
@@ -786,6 +792,13 @@ bool followRightWall = true; // Which wall is the near one (true=right, false=le
 int wallSwitchCounter = 0;   // Debounce counter for wall switching
 int wallTransitionCounter = 0; // Debounce counter for line->wall transition
 
+// --- Place Network State ---
+// Advice only: nothing may steer or turn by it until it has proved itself on the robot.
+uint8_t placeReads[PLACE_READS][NUM_US_SENSORS];  // Last distances, oldest first (cm)
+uint8_t placeCount = 0;                           // How many of them are filled in
+unsigned long placeReadAt = 0;                    // millis() of the newest one
+MazePlace placeGuess = PLACE_UNKNOWN;
+
 // =====================================================
 // SECTION 7: DRIVE HELPERS
 //
@@ -962,6 +975,25 @@ void readUltrasonicSensors() {
                            + (1.0 - US_ALPHA) * distFiltered[sideIndex];
 
   sideIndex = (sideIndex == US_LEFT) ? US_RIGHT : US_LEFT;
+}
+
+// updatePlace: every PLACE_EVERY_MS while wall following, note the distances and
+// ask the network where the robot is. Any other state empties the notes, because
+// after a turn the old distances belong to other walls.
+void updatePlace() {
+  MazePlace before = placeGuess;
+  if (currentState != STATE_WALL_FOLLOWING) {
+    placeCount = 0;
+    placeGuess = PLACE_UNKNOWN;
+    return;
+  }
+  if (placeCount > 0 && millis() - placeReadAt < PLACE_EVERY_MS) return;
+  placeReadAt = millis();
+  memmove(placeReads[0], placeReads[1], sizeof(placeReads) - sizeof(placeReads[0]));
+  for (uint8_t i = 0; i < NUM_US_SENSORS; i++) placeReads[PLACE_READS - 1][i] = (uint8_t)dist[i];
+  if (placeCount < PLACE_READS) placeCount++;
+  if (placeCount == PLACE_READS) placeGuess = placeOf(placeReads);
+  if (placeGuess != before) { DEBUG_PRINT("PLACE "); DEBUG_PRINTLN(PLACE_NAMES[placeGuess]); }
 }
 
 // lineCount: Return how many of the 4 IR sensors currently detect the line.
@@ -1958,6 +1990,7 @@ void loop() {
   // can detect emergencies (e.g., unexpected obstacle) mid-maneuver.
   readIRSensors();
   readUltrasonicSensors();
+  updatePlace();
   encoderUpdate();
 
   // --- Safety: detect stuck condition ---

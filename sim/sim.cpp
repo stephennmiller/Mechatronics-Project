@@ -43,6 +43,7 @@ std::map<std::string, double> set = {
   {"battery", 8.0},      // V
   {"startOffset", 0}, {"startAngle", 0},   // mm and degrees off the start mark
   {"seed", 1}, {"limit", 60},              // s of driving before giving up
+  {"places", 0},         // 1 = record what the place network was given (ml/train.py)
   // Faults: seconds after calibration, -1 = never. deadSonar: 0 front, 1 left, 2 right.
   {"jamLeftAt", -1}, {"expanderFailAt", -1}, {"deadSonar", -1},
 };
@@ -67,7 +68,7 @@ double goalAt = -1, touchedAt = -1e9, pushMs = 0, longestPushMs = 0, lostMs = 0,
 struct Touch { double t; int state; };
 std::vector<Touch> touches;
 std::vector<std::pair<double, int>> states;
-std::string samples;
+std::string samples, places;
 
 double secondsDriving() { return drivingSince < 0 ? -1 : (clockUs - drivingSince) / 1e6; }
 bool faultActive(const char* name) { return set[name] >= 0 && secondsDriving() >= set[name]; }
@@ -138,6 +139,15 @@ void sample() {
            pwm[0] * sign[directionBits & 3], pwm[1] * sign[(directionBits >> 2) & 3],
            (double)dist[US_FRONT], (double)dist[US_LEFT], (double)dist[US_RIGHT], touching);
   samples += line;
+}
+
+void recordPlace() {  // where the robot is, the network's guess, the smoothed distances, then what the network was given
+  char line[80];
+  snprintf(line, sizeof line, "%s[%.0f,%.0f,%.3f,%d,%.1f,%.1f,%.1f", places.empty() ? "" : ",\n", pose.x, pose.y, pose.th,
+           (int)placeGuess, distFiltered[US_FRONT], distFiltered[US_LEFT], distFiltered[US_RIGHT]);
+  places += line;
+  for (auto& read : placeReads) for (int cm : read) places += "," + std::to_string(cm);
+  places += "]";
 }
 
 void physics(double dt) {  // one step, seconds
@@ -365,7 +375,9 @@ int main(int argc, char** argv) {
   powerUp();
   auto over = [] { return currentState == STATE_ERROR || currentState == STATE_EXIT_FOUND; };
   while (!over() && goalAt < 0 && secondsDriving() < set["limit"]) {
+    unsigned long lastPlace = placeReadAt;
     loop();
+    if (set["places"] && placeCount == PLACE_READS && placeReadAt != lastPlace) recordPlace();
     tick(50);
   }
   delay(1);  // record the last change of state
@@ -386,6 +398,6 @@ int main(int argc, char** argv) {
   for (const Vec& p : BODY) out << (&p == BODY ? "" : ",") << "[" << p.x << "," << p.y << "]";
   out << "],\"sonar\":[";
   for (const auto& s : SONAR) out << (&s == SONAR ? "" : ",") << "[" << s.x << "," << s.y << "," << s.th << "]";
-  out << "],\"samples\":[" << samples << "]}\n";
+  out << "],\"places\":[" << places << "],\"samples\":[" << samples << "]}\n";
   return 0;
 }

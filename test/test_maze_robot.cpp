@@ -8,6 +8,7 @@
 
 unsigned long irNoiseSeed();  // The Arduino build adds this prototype itself
 #include "../MazeRobot/MazeRobot.ino"
+#include "../ml/BoardCheck/cases.h"
 
 // --- The scripted world ---------------------------------------------------
 const int CLEAR = 999;  // cm, beyond the ultrasonic range: no echo
@@ -726,6 +727,60 @@ void deadRightSensorFollowsTheLeftWall() {  // never saw both walls, so it aims 
 
 // Each test gets its own process, because the sketch keeps state in function statics.
 #define TEST(f) {#f, f}
+// The network that guesses where the robot is (PlaceNet.h). It only advises, so these check what it says, not what the robot does.
+void placeNeedsAFullWindow() {
+  bootIntoCorridor(CLEAR);
+  CHECK(placeGuess == PLACE_UNKNOWN);
+  runFor(PLACE_EVERY_MS * PLACE_READS * 2);
+  CHECK(placeGuess == PLACE_CORRIDOR);
+}
+
+void placeTellsLeftFromRight() {
+  for (bool left : {true, false}) {
+    walls(110, 25, 25);
+    if (left) bootIntoCorridor(CLEAR);
+    else { currentState = STATE_WALL_FOLLOWING; runFor(1000); }
+    walls(110, left ? CLEAR : 25, left ? 25 : CLEAR);
+    MazePlace want = left ? PLACE_LEFT : PLACE_RIGHT, other = left ? PLACE_RIGHT : PLACE_LEFT;
+    bool said = false, saidOther = false;
+    for (unsigned long start = millis(); millis() - start < 600 && currentState == STATE_WALL_FOLLOWING;) {
+      step();
+      said |= placeGuess == want;
+      saidOther |= placeGuess == other;
+    }
+    CHECK(said && !saidOther);
+  }
+}
+
+void placeForgetsWhatItSawBeforeATurn() {
+  bootIntoCorridor(CLEAR);
+  runFor(1000);
+  CHECK(placeGuess != PLACE_UNKNOWN);
+  startTurn(TURN_LEFT, STATE_WALL_FOLLOWING);
+  step();
+  CHECK(placeGuess == PLACE_UNKNOWN);
+  CHECK(runUntil(STATE_WALL_FOLLOWING, 1000) >= 0);
+  runFor(PLACE_EVERY_MS * (PLACE_READS - 3));
+  CHECK(placeGuess == PLACE_UNKNOWN);
+}
+
+void placeOfSteadyReadings() {
+  const struct { uint8_t front, left, right; MazePlace want; } steady[] = {
+    {200, 22, 22, PLACE_CORRIDOR}, {110, 200, 22, PLACE_LEFT}, {110, 22, 200, PLACE_RIGHT},
+    {45, 200, 200, PLACE_JUNCTION}, {15, 22, 22, PLACE_DEAD_END}, {200, 200, 200, PLACE_OPEN}};
+  for (const auto& s : steady) {
+    uint8_t reads[PLACE_READS][3];
+    for (auto& r : reads) { r[0] = s.front; r[1] = s.left; r[2] = s.right; }
+    CHECK(placeOf(reads) == s.want);
+  }
+}
+
+void placeAgreesWithTheTraining() {  // the same readings through ml/train.py's own arithmetic
+  int differ = 0;
+  for (const auto& c : CASES) differ += placeOf(c.reads) != c.place;
+  CHECK(differ == 0);
+}
+
 const struct { const char* name; void (*run)(); } tests[] = {
   TEST(openLineMazeIsNotStuck), TEST(lineBesideOneSteadyWallIsNotStuck), TEST(lostLineWithJammedWheelsIsStuck),
   TEST(wheelsSlippingAgainstAWallIsStuck), TEST(stalledWheelOnTheLineIsCaughtFast),
@@ -754,6 +809,7 @@ const struct { const char* name; void (*run)(); } tests[] = {
   TEST(tapeUnderOneMiddleSensorHigh), TEST(tapeUnderOneMiddleSensorLow),
   TEST(tapeUnderBothMiddleSensorsHigh), TEST(tapeUnderBothMiddleSensorsLow),
   TEST(tapeUnderAllSensorsHigh), TEST(tapeUnderAllSensorsLow),
+  TEST(placeNeedsAFullWindow), TEST(placeTellsLeftFromRight), TEST(placeForgetsWhatItSawBeforeATurn), TEST(placeOfSteadyReadings), TEST(placeAgreesWithTheTraining),
 };
 
 int main() {
