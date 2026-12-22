@@ -6,6 +6,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Wiring (README):** a 1N5408 diode across the battery wires, after the fuse and switch, protects the L298N from a reversed battery by blowing the fuse. The UNO already has its own protection on `VIN`
+
 ## [v3.0.1](https://github.com/stephennmiller/Mechatronics-Project/releases/tag/v3.0.1) - 2026-12-22 ([#57](https://github.com/stephennmiller/Mechatronics-Project/pull/57))
 
 ### Fixed
