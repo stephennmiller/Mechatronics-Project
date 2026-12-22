@@ -781,6 +781,47 @@ void placeAgreesWithTheTraining() {  // the same readings through ml/train.py's 
   CHECK(differ == 0);
 }
 
+// Run log
+void runIsLoggedFiveTimesASecond() {
+  boot();
+  runFor(3000);
+  CHECK(logCount >= 13 && logCount <= 16);
+}
+
+void stateChangeIsLoggedAtOnce() {  // a 300 ms turn must not fall between two rows
+  bootIntoCorridor(CLEAR);
+  walls(10, 25, CLEAR);
+  CHECK(runUntil(STATE_TURNING, 5000) >= 0);
+  step();
+  CHECK(logRows[(logCount - 1) % RUN_LOG_ROWS].state == STATE_TURNING);
+}
+
+void lastRowShowsTheMomentBeforeTheStop() {
+  boot();
+  runFor(1000);
+  enterErrorState("x");
+  const LogRow& r = logRows[(logCount - 1) % RUN_LOG_ROWS];
+  CHECK(r.state == STATE_LINE_FOLLOWING && r.pwm[0] > 0 && r.pwm[1] > 0);
+  CHECK(!strcmp(stopReason, "x"));
+}
+
+void longRunKeepsTheNewestRows() {
+  boot();
+  runFor(100000);
+  CHECK(logCount > RUN_LOG_ROWS);
+  for (uint32_t i = logCount - RUN_LOG_ROWS + 1; i < logCount; i++)
+    CHECK(logRows[i % RUN_LOG_ROWS].ms > logRows[(i - 1) % RUN_LOG_ROWS].ms);
+}
+
+void statsAreCounted() {
+  bootIntoCorridor(CLEAR);
+  walls(10, 25, CLEAR);
+  CHECK(runUntil(STATE_TURNING, 5000) >= 0);
+  CHECK(runStats.turns == 1 && runStats.lineLost > 0 && runStats.wallModeMs > 0);
+  CHECK(runStats.maxLoopMs > 0 && runStats.maxLoopMs < 50);
+  CHECK(runStats.minBattMv > 7900 && runStats.minBattMv < 8100);  // the test pack is 8.0 V
+}
+
 const struct { const char* name; void (*run)(); } tests[] = {
   TEST(openLineMazeIsNotStuck), TEST(lineBesideOneSteadyWallIsNotStuck), TEST(lostLineWithJammedWheelsIsStuck),
   TEST(wheelsSlippingAgainstAWallIsStuck), TEST(stalledWheelOnTheLineIsCaughtFast),
@@ -810,6 +851,8 @@ const struct { const char* name; void (*run)(); } tests[] = {
   TEST(tapeUnderBothMiddleSensorsHigh), TEST(tapeUnderBothMiddleSensorsLow),
   TEST(tapeUnderAllSensorsHigh), TEST(tapeUnderAllSensorsLow),
   TEST(placeNeedsAFullWindow), TEST(placeTellsLeftFromRight), TEST(placeForgetsWhatItSawBeforeATurn), TEST(placeOfSteadyReadings), TEST(placeAgreesWithTheTraining),
+  TEST(runIsLoggedFiveTimesASecond), TEST(stateChangeIsLoggedAtOnce), TEST(lastRowShowsTheMomentBeforeTheStop),
+  TEST(longRunKeepsTheNewestRows), TEST(statsAreCounted),
 };
 
 int main() {
