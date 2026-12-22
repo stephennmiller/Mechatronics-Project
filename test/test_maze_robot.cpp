@@ -60,7 +60,12 @@ unsigned long pingCm(int trig, int maxCm) {
 }
 
 void analogReference(int ref) { adcRef = ref; }
-void analogWrite(int pin, int value) { pwm[pin == PIN_ENB] = value; }
+unsigned long printsAtStop = 0;  // serialPrints when a motor was last switched off
+void analogWrite(int pin, int value) {
+  int& now = pwm[pin == PIN_ENB];
+  if (now && !value) printsAtStop = serialPrints;
+  now = value;
+}
 void attachInterrupt(int pin, void (*isr)(), int) { isrOnPin[pin] = isr; }
 bool expanderWrite(uint8_t reg, uint8_t value) { if (reg == EXP_REG_OLAT) directionBits = value; return expanderWorks; }
 
@@ -808,6 +813,67 @@ void lastRowShowsTheMomentBeforeTheStop() {
   CHECK(!strcmp(stopReason, "x"));
 }
 
+void motorsStopBeforeAnythingIsPrinted() {
+  boot();
+  runFor(1000);
+  unsigned long before = serialPrints;
+  enterErrorState("x");
+  CHECK(pwm[0] == 0 && pwm[1] == 0);
+  CHECK(printsAtStop == before);
+}
+
+void rowShowsWhatTheRobotKnows() {  // a different value in every column, so a swap shows
+  boot();
+  dist[US_FRONT] = 11; dist[US_LEFT] = 22; dist[US_RIGHT] = 33;
+  odomSpeedMmS[0] = 101; odomSpeedMmS[1] = -102;
+  sidePwm[0] = 150; sideDir[0] = 1;
+  sidePwm[1] = 160; sideDir[1] = -1;
+  lastPidOutput = -7;
+  irOnLine[0] = irOnLine[1] = irOnLine[3] = false;
+  irOnLine[2] = true;
+  placeGuess = PLACE_LEFT;
+  currentState = STATE_WALL_FOLLOWING;
+  addLogRow();
+  LogRow& r = logRows[logCount - 1];
+  r.ms = 4952;
+  char line[100];
+  rowLine(line, sizeof(line), r);
+  CHECK(!strcmp(line, "4952,wall,11,22,33,101,-102,150,-160,-7,..#.,left open\n"));
+  CHECK(!strcmp(LOG_COLUMNS, "ms,state,front,left,right,mmsL,mmsR,pwmL,pwmR,pid,tape,place\n"));
+}
+
+void statesAreNamedRight() {
+  CHECK(!strcmp(STATE_NAMES[STATE_LINE_FOLLOWING], "line") && !strcmp(STATE_NAMES[STATE_WALL_FOLLOWING], "wall"));
+  CHECK(!strcmp(STATE_NAMES[STATE_TURNING], "turn") && !strcmp(STATE_NAMES[STATE_BACKING_UP], "backup"));
+  CHECK(!strcmp(STATE_NAMES[STATE_MODE_SWITCH], "switch"));
+}
+
+void statsTextIsRight() {
+  RunStats s = {};
+  s.startMs = 1000; s.stopMs = 5000; s.loops = 2; s.maxLoopMs = 3; s.turns = 4;
+  s.wallSwitches = 5; s.lineLost = 6; s.minBattMv = 7; s.wallModeMs = 8;
+  char line[200];
+  statsLine(line, sizeof(line), s);
+  CHECK(!strcmp(line, "run_ms=4000 loops=2 max_loop_ms=3 turns=4 wall_switches=5 line_lost=6 min_batt_mv=7 wall_mode_ms=8"));
+}
+
+void runTimeLeavesOutCalibration() {
+  boot();
+  runFor(3000);
+  enterErrorState("x");
+  CHECK(runStats.stopMs - runStats.startMs >= 3000 && runStats.stopMs - runStats.startMs < 3200);
+}
+
+void wallSwitchesAreCounted() {
+  bootIntoCorridor(CLEAR);
+  walls(CLEAR, 25, CLEAR);
+  runFor(1500);
+  CHECK(!followRightWall && runStats.wallSwitches == 1);
+  walls(CLEAR, CLEAR, 25);
+  runFor(1500);
+  CHECK(followRightWall && runStats.wallSwitches == 2);
+}
+
 void longRunKeepsTheNewestRows() {
   boot();
   runFor(100000);
@@ -860,6 +926,16 @@ void fullLogIsServedWhole() {
   enterErrorState("x");
   std::string s = download();
   CHECK(std::count(s.begin(), s.end(), '\n') == RUN_LOG_ROWS + 8);  // 4 HTTP lines, 4 lines above the rows
+  CHECK(has(s, "\n# run_ms="));
+  size_t at = s.find(LOG_COLUMNS);
+  CHECK(at != std::string::npos);
+  long last = 0;
+  for (at = s.find('\n', at) + 1; at < s.size(); at = s.find('\n', at) + 1) {  // oldest first
+    long ms = atol(s.c_str() + at);
+    CHECK(ms > last || (ms == last && s.find('\n', at) + 1 == s.size()));  // the stop can share its millisecond
+    last = ms;
+  }
+  CHECK(wifiRequest.empty() && !wifiVisitor);  // read to the end, then hung up
 }
 
 void setupFaultIsServed() {
@@ -936,6 +1012,8 @@ const struct { const char* name; void (*run)(); } tests[] = {
   TEST(tapeUnderAllSensorsHigh), TEST(tapeUnderAllSensorsLow),
   TEST(placeNeedsAFullWindow), TEST(placeTellsLeftFromRight), TEST(placeForgetsWhatItSawBeforeATurn), TEST(placeOfSteadyReadings), TEST(placeAgreesWithTheTraining),
   TEST(runIsLoggedFiveTimesASecond), TEST(stateChangeIsLoggedAtOnce), TEST(lastRowShowsTheMomentBeforeTheStop),
+  TEST(motorsStopBeforeAnythingIsPrinted), TEST(rowShowsWhatTheRobotKnows), TEST(statesAreNamedRight),
+  TEST(statsTextIsRight), TEST(runTimeLeavesOutCalibration), TEST(wallSwitchesAreCounted),
   TEST(longRunKeepsTheNewestRows), TEST(statsAreCounted),
   TEST(wifiStaysOffWhileDriving), TEST(exitLogIsServed), TEST(fullLogIsServedWhole), TEST(setupFaultIsServed),
   TEST(noAccessPointIsTriedOnce), TEST(silentVisitorDoesNotBlockTheNext), TEST(visitorWhoLeavesIsDropped),

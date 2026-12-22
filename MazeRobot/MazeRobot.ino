@@ -1660,15 +1660,11 @@ void logRun() {
 }
 
 // noteStop: close the log. Call before the state changes and the motors stop,
-// so the last row shows what the robot was doing.
+// so the last row shows what the robot was doing. Prints nothing: that would delay the stop.
 void noteStop(const char* reason) {
   addLogRow();
   stopReason = reason;
   runStats.stopMs = millis();
-  #ifdef DEBUG
-    statsLine(logText, sizeof(logText), runStats);
-    DEBUG_PRINTLN(logText);
-  #endif
 }
 
 // enterErrorState: Safely stop the robot and indicate an error.
@@ -1687,13 +1683,17 @@ void enterErrorState(const char* message) {
   DEBUG_PRINTLN(message);
 }
 
-// serveRunLog: call every loop once the robot has stopped. Opens the Wi-Fi network
-// on the first call, then sends the log to each visitor, whatever they ask for.
+// serveRunLog: call every loop once the robot has stopped. Prints the statistics and
+// opens the Wi-Fi network on the first call, then sends the log to each visitor, whatever they ask for.
 void serveRunLog() {
   static WiFiServer server(80);  // Built on the first call: its 1 KB receive buffer does not exist while driving
   static bool tried = false, up = false;
   if (!tried) {
     tried = true;
+    #ifdef DEBUG
+      statsLine(logText, sizeof(logText), runStats);
+      DEBUG_PRINTLN(logText);
+    #endif
     up = WiFi.beginAP(RUN_LOG_WIFI) == WL_AP_LISTENING;
     if (up) server.begin();
     DEBUG_PRINTLN(up ? "Run log: join Wi-Fi " RUN_LOG_WIFI " and open http://192.168.4.1" : "Run log: Wi-Fi did not start");

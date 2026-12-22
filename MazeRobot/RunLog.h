@@ -40,8 +40,9 @@ int statsLine(char* buf, size_t size, const RunStats& s) {
 }
 
 int rowLine(char* buf, size_t size, const LogRow& r) {
-  return snprintf(buf, size, "%lu,%s,%d,%d,%d,%d,%d,%d,%d,%d,%d%d%d%d,%s\n",
+  return snprintf(buf, size, "%lu,%s,%d,%d,%d,%d,%d,%d,%d,%d,%c%c%c%c,%s\n",
                   (unsigned long)r.ms, STATE_NAMES[r.state], r.dist[0], r.dist[1], r.dist[2],
                   r.mmS[0], r.mmS[1], r.pwm[0], r.pwm[1], r.pid,
-                  r.tape & 1, r.tape >> 1 & 1, r.tape >> 2 & 1, r.tape >> 3 & 1, PLACE_NAMES[r.place]);
+                  r.tape & 1 ? '#' : '.', r.tape & 2 ? '#' : '.', r.tape & 4 ? '#' : '.', r.tape & 8 ? '#' : '.',  // Not 0110: a spreadsheet makes that 110
+                  PLACE_NAMES[r.place]);
 }

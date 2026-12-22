@@ -15,7 +15,7 @@ This project implements a maze-solving robot using an Arduino UNO R4 WiFi. The r
 - **Junction handling** — T-junction, four-way and side-opening detection, solved with the left-hand rule
 - **IR auto-calibration** — per-sensor thresholds and polarity detected at startup; falls back to hardcoded defaults on failure
 - **Calibration-friendly** — all tunable constants in a single config section at the top of the file
-- **Run log over Wi-Fi** — after every run, a phone can read what the robot saw and did, and why it stopped
+- **Run log over Wi-Fi** — after a finish or a fault, a phone can read what the robot saw and did, and why it stopped
 - **Togglable debug output** — `#define DEBUG` compiles serial output in or out
 - **Per-motor trim offsets** — compensate for physical motor differences without changing PID gains
 - **L298N short-brake** — active braking for faster stops
@@ -243,7 +243,9 @@ The robot notes what it sees and does while it drives. When it has stopped, at t
 2. Open `http://192.168.4.1`. Reload the page to get the same log again.
 3. Save the page, then switch the robot off. The log is only in memory, so it goes with the power, and Wi-Fi keeps draining the pack until then.
 
-Anyone nearby can read the log. Nobody can control the robot over Wi-Fi, and Wi-Fi is off while it drives.
+If you end a run yourself, make the robot stop with a fault first: hold the wheels on both sides until the error light comes on. That should take a few seconds, but it has not been tried on the robot yet. If you just switch it off, the log is gone.
+
+Anyone nearby can read the log. Nobody can control the robot over Wi-Fi, and the robot does not use Wi-Fi while it drives.
 
 The first lines say why it stopped and sum up the run:
 
@@ -266,7 +268,7 @@ Below them are the last 400 rows, about 80 seconds, five a second plus one at ea
 | `mmsL`, `mmsR` | Measured speed of each side in mm/s |
 | `pwmL`, `pwmR` | Drive of each side, -255 to 255, negative = reverse |
 | `pid` | Last steering correction |
-| `tape` | The four IR sensors, left to right, 1 = on the tape |
+| `tape` | The four IR sensors, left to right, `#` = on the tape: `.##.` is centered |
 | `place` | The place network's guess |
 
 ## Code Structure
