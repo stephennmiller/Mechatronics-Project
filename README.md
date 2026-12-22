@@ -15,6 +15,7 @@ This project implements a maze-solving robot using an Arduino UNO R4 WiFi. The r
 - **Junction handling** — T-junction, four-way and side-opening detection, solved with the left-hand rule
 - **IR auto-calibration** — per-sensor thresholds and polarity detected at startup; falls back to hardcoded defaults on failure
 - **Calibration-friendly** — all tunable constants in a single config section at the top of the file
+- **Run log over Wi-Fi** — after every run, a phone can read what the robot saw and did, and why it stopped
 - **Togglable debug output** — `#define DEBUG` compiles serial output in or out
 - **Per-motor trim offsets** — compensate for physical motor differences without changing PID gains
 - **L298N short-brake** — active braking for faster stops
@@ -124,7 +125,7 @@ D0 is a wheel encoder input; D1, D7 and D13 are free (USB serial on the R4 does 
 ## Dependencies
 
 - [NewPing library](https://bitbucket.org/teckel12/arduino-new-ping/downloads/) (install via Arduino Library Manager)
-- Arduino UNO R4 Boards package (Boards Manager), which includes `Arduino_LED_Matrix`
+- Arduino UNO R4 Boards package (Boards Manager), which includes `Arduino_LED_Matrix` and `WiFiS3`
 
 ## Setup
 
@@ -234,6 +235,40 @@ Tune these values in **Section 3** of `MazeRobot.ino`:
 - The robot navigates walls, handles junctions, and stops with a victory blink at the exit. To be sure it is out and not in a crossing, it first drives about 70 cm with open space on all three sensors, so keep 1.3 m clear ahead of the exit and 1 m to each side of the opening. With a wall, table or person closer than that it sees a junction, turns, and may drive back into the maze.
 - Open the Serial Monitor at **115200 baud** to see debug output (when `DEBUG` is defined).
 
+### Run Log
+
+The robot notes what it sees and does while it drives. When it has stopped, at the exit or because of a fault, it opens its own Wi-Fi network:
+
+1. On your phone, join the network `MazeRobot`. It has no password. If the phone says there is no internet, stay connected.
+2. Open `http://192.168.4.1`. Reload the page to get the same log again.
+3. Save the page, then switch the robot off. The log is only in memory, so it goes with the power, and Wi-Fi keeps draining the pack until then.
+
+Anyone nearby can read the log. Nobody can control the robot over Wi-Fi, and Wi-Fi is off while it drives.
+
+The first lines say why it stopped and sum up the run:
+
+| Name | Meaning |
+| --- | --- |
+| `run_ms` | Time from the end of calibration to the stop |
+| `loops`, `max_loop_ms` | Times round the main loop, and the slowest one (should stay under 50) |
+| `turns`, `wall_switches` | Turns started, and changes of the wall it keeps to |
+| `line_lost` | Loops in which no sensor saw the tape |
+| `min_batt_mv` | Lowest battery reading, 0 = never read |
+| `wall_mode_ms` | Time from the start to the switch to wall following, 0 = never |
+
+Below them are the last 400 rows, about 80 seconds, five a second plus one at each change of state. The last row is the moment before the stop. Paste them into a spreadsheet as comma-separated values:
+
+| Column | Meaning |
+| --- | --- |
+| `ms` | Time since power-on |
+| `state` | `line`, `wall`, `turn`, `backup` or `switch` (the pause between line and wall) |
+| `front`, `left`, `right` | Distances in cm, 200 = nothing in range |
+| `mmsL`, `mmsR` | Measured speed of each side in mm/s |
+| `pwmL`, `pwmR` | Drive of each side, -255 to 255, negative = reverse |
+| `pid` | Last steering correction |
+| `tape` | The four IR sensors, left to right, 1 = on the tape |
+| `place` | The place network's guess |
+
 ## Code Structure
 
 The sketch is organized into numbered sections:
@@ -249,5 +284,5 @@ The sketch is organized into numbered sections:
 9. **Line Following** — PID line tracking with line-loss handling
 10. **Wall Following** — PID wall tracking with junction detection
 11. **State Transitions** — overlap zone detection, exit detection
-12. **Error/Battery Handling** — voltage monitoring, error state
+12. **Error/Battery Handling** — voltage monitoring, error state, run log
 13. **Setup & Main Loop** — initialization and state machine dispatch

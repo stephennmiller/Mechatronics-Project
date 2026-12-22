@@ -6,6 +6,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Run log over Wi-Fi: after a finish or a fault the robot opens the network `MazeRobot` and serves the last 80 s or so of the run, the reason for the stop and the run's statistics at `http://192.168.4.1` (`RUN_LOG_ROWS`, `RUN_LOG_EVERY_MS` and `RUN_LOG_WIFI`, Section 3). Wi-Fi stays off while the robot drives. The statistics are also printed over serial ([#8](https://github.com/stephennmiller/Mechatronics-Project/issues/8))
+
 ## [v3.0.1](https://github.com/stephennmiller/Mechatronics-Project/releases/tag/v3.0.1) - 2026-12-22 ([#57](https://github.com/stephennmiller/Mechatronics-Project/pull/57))
 
 ### Fixed
