@@ -42,11 +42,13 @@
 //  - NewPing library (install via Arduino IDE Library Manager)
 //  - Arduino_LED_Matrix (bundled with the UNO R4 board package)
 //  - Wire (bundled): MCP23008 I/O expander on the Qwiic bus (Wire1)
+//  - WiFiS3 (bundled): serves the run log after the robot has stopped
 // ========================================================
 
 #include <NewPing.h>
 #include <Arduino_LED_Matrix.h>
 #include <Wire.h>
+#include <WiFiS3.h>        // Only used once the robot has stopped: every call blocks
 #include <FspLinkIrq.h>   // getIrqIndexFromPin(): encoder interrupt self-check
 #include "PlaceNet.h"      // placeOf(): neural network that guesses where in the maze the robot is
 #include "RunLog.h"        // LogRow, RunStats: the run log and its text form
@@ -324,6 +326,7 @@ static_assert(8.4 * DIVIDER_R2 / (DIVIDER_R1 + DIVIDER_R2) < BATT_VREF, "Divider
 // 20 bytes a row. When the log is full the oldest rows go: the end of a run explains the stop.
 #define RUN_LOG_ROWS        400   // About 80 s
 #define RUN_LOG_EVERY_MS    200   // A change of state adds a row at once
+#define RUN_LOG_WIFI "MazeRobot"  // Network the robot opens after it has stopped. No password: the log is read-only
 
 // =====================================================
 // SECTION 4: TYPE DEFINITIONS
@@ -1621,6 +1624,9 @@ void victoryBlink() {
 // RUN LOG:
 //   logRun() notes what the robot sees and does while it drives, in
 //   memory only. noteStop() closes the log with the reason for the stop.
+//   Then serveRunLog() opens a Wi-Fi network and serves it as a text page.
+//   Wi-Fi calls block, for up to 10 s each if the radio does not answer:
+//   never make one in a state where the motors may run.
 // =====================================================
 
 // addLogRow: note the current readings, speeds and state in the run log.
@@ -1679,6 +1685,51 @@ void enterErrorState(const char* message) {
   setLed(LED_LEFT, LOW);
   DEBUG_PRINT("ERROR: ");
   DEBUG_PRINTLN(message);
+}
+
+// serveRunLog: call every loop once the robot has stopped. Opens the Wi-Fi network
+// on the first call, then sends the log to each visitor, whatever they ask for.
+void serveRunLog() {
+  static WiFiServer server(80);  // Built on the first call: its 1 KB receive buffer does not exist while driving
+  static bool tried = false, up = false;
+  if (!tried) {
+    tried = true;
+    up = WiFi.beginAP(RUN_LOG_WIFI) == WL_AP_LISTENING;
+    if (up) server.begin();
+    DEBUG_PRINTLN(up ? "Run log: join Wi-Fi " RUN_LOG_WIFI " and open http://192.168.4.1" : "Run log: Wi-Fi did not start");
+  }
+  if (!up) return;
+
+  WiFiClient client = server.available();
+  if (!client) return;
+
+  // Read to the blank line that ends the request: closing with data unread can cut the page short
+  unsigned long start = millis();
+  for (uint8_t newlines = 0; newlines < 2 && millis() - start < 1000;) {
+    if (!client.available()) continue;
+    char c = client.read();
+    if (c == '\n') newlines++;
+    else if (c != '\r') newlines = 0;
+  }
+
+  // Every write is a round trip to the radio, so send nearly full buffers, not lines.
+  // A failed one means the visitor has gone, and the rest would fail as slowly.
+  const int size = sizeof(logText);
+  uint32_t rows = logCount < RUN_LOG_ROWS ? logCount : RUN_LOG_ROWS;
+  int n = snprintf(logText, size, "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n# stopped: %s\n# ", stopReason);
+  n += statsLine(logText + n, size - n, runStats);
+  n += snprintf(logText + n, size - n, "\n# rows %lu of %lu\n%s", (unsigned long)rows, (unsigned long)logCount, LOG_COLUMNS);
+  bool sent = true;
+  for (uint32_t i = logCount - rows; i < logCount && sent; i++) {
+    if (n > size - 100) {  // A row takes up to 78
+      sent = client.write((const uint8_t*)logText, n) > 0;
+      n = 0;
+    }
+    n += rowLine(logText + n, size - n, logRows[i % RUN_LOG_ROWS]);
+  }
+  if (sent) sent = client.write((const uint8_t*)logText, n) > 0;
+  client.stop();
+  DEBUG_PRINTF("Log %s: %lu rows in %lu ms\n", sent ? "sent" : "cut off", (unsigned long)rows, millis() - start);
 }
 
 // readBatteryRaw: average of BATT_SAMPLES A4 readings against the internal
@@ -2037,8 +2088,11 @@ void encoderUpdate() {
 }
 
 void loop() {
-  // --- Skip all work in terminal states ---
-  if (currentState == STATE_ERROR || currentState == STATE_EXIT_FOUND) return;
+  // --- Stopped for good: only serve the run log ---
+  if (currentState == STATE_ERROR || currentState == STATE_EXIT_FOUND) {
+    serveRunLog();
+    return;
+  }
 
   // --- Safety: expander lost mid-run ---
   // motorSet() already cut that side's PWM; stop the other side too and say why.

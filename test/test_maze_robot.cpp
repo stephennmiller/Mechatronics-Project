@@ -2,6 +2,8 @@
 // and checks what it decides. There is no physics: nothing here says how far
 // the robot really drives or turns.
 #include "Arduino.h"
+#include <algorithm>
+#include <string>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <vector>
@@ -18,6 +20,7 @@ bool tape[4] = {true, true, true, true};                     // which IR sensors
 bool tapeReadsHigh = true;
 bool booting = true;             // setup() is still calibrating the IR sensors
 bool jammed[2] = {false, false}; // wheels on this side cannot turn
+bool expanderWorks = true;       // the motor direction chip answers
 
 unsigned long clockUs = 0;
 int adcRef = AR_DEFAULT;
@@ -59,7 +62,7 @@ unsigned long pingCm(int trig, int maxCm) {
 void analogReference(int ref) { adcRef = ref; }
 void analogWrite(int pin, int value) { pwm[pin == PIN_ENB] = value; }
 void attachInterrupt(int pin, void (*isr)(), int) { isrOnPin[pin] = isr; }
-bool expanderWrite(uint8_t reg, uint8_t value) { if (reg == EXP_REG_OLAT) directionBits = value; return true; }
+bool expanderWrite(uint8_t reg, uint8_t value) { if (reg == EXP_REG_OLAT) directionBits = value; return expanderWorks; }
 
 // --- Driving the sketch ---------------------------------------------------
 std::vector<RobotState> entries;  // every state the robot has entered, in order
@@ -822,6 +825,87 @@ void statsAreCounted() {
   CHECK(runStats.minBattMv > 7900 && runStats.minBattMv < 8100);  // the test pack is 8.0 V
 }
 
+std::string download() {  // a phone opens the page
+  wifiSent.clear();
+  wifiVisitor = true;
+  wifiRequest = "GET / HTTP/1.1\r\nHost: x\r\n\r\n";
+  step();
+  return wifiSent;
+}
+
+bool has(const std::string& s, const char* text) { return s.find(text) != std::string::npos; }
+
+void wifiStaysOffWhileDriving() {
+  boot();
+  runFor(3000);
+  jammed[0] = jammed[1] = true;  // ends in the error state, through turns and backing up
+  while (currentState != STATE_ERROR) { CHECK(wifiCalls == 0); step(); }
+  CHECK(pwm[0] == 0 && pwm[1] == 0);
+  step();
+  CHECK(wifiCalls > 0);
+}
+
+void exitLogIsServed() {
+  bootIntoCorridor(CLEAR);
+  walls(CLEAR, 150, 150);
+  CHECK(runUntil(STATE_EXIT_FOUND, 4000) >= 0);
+  std::string s = download();
+  CHECK(s.rfind("HTTP/1.1 200 OK\r\n", 0) == 0);
+  CHECK(has(s, "# stopped: Exit found\n") && has(s, ",wall,200,150,150,"));
+}
+
+void fullLogIsServedWhole() {
+  boot();
+  runFor(100000);
+  enterErrorState("x");
+  std::string s = download();
+  CHECK(std::count(s.begin(), s.end(), '\n') == RUN_LOG_ROWS + 8);  // 4 HTTP lines, 4 lines above the rows
+}
+
+void setupFaultIsServed() {
+  expanderWorks = false;
+  setup();
+  std::string s = download();
+  CHECK(has(s, "# stopped: MCP23008 expander not found") && has(s, "# rows 1 of 1\n"));
+}
+
+void noAccessPointIsTriedOnce() {
+  wifiWorks = false;
+  boot();
+  enterErrorState("x");
+  runFor(2000);
+  CHECK(wifiCalls == 1 && pwm[0] == 0 && pwm[1] == 0);
+}
+
+void silentVisitorDoesNotBlockTheNext() {
+  boot();
+  enterErrorState("x");
+  wifiVisitor = true;  // connects, sends nothing
+  unsigned long t = millis();
+  step();
+  CHECK(millis() - t < 1500);
+  CHECK(has(download(), "# stopped: x\n"));
+}
+
+void visitorWhoLeavesIsDropped() {  // on the board each failed send can take seconds
+  boot();
+  runFor(100000);
+  enterErrorState("x");
+  wifiVisitorLeft = true;
+  download();
+  CHECK(wifiCalls < 10);
+  wifiVisitorLeft = false;
+  CHECK(has(download(), "# rows 400 of "));
+}
+
+void logCanBeDownloadedTwice() {
+  boot();
+  runFor(2000);
+  enterErrorState("x");
+  std::string first = download();
+  CHECK(first.size() > 300 && download() == first);
+}
+
 const struct { const char* name; void (*run)(); } tests[] = {
   TEST(openLineMazeIsNotStuck), TEST(lineBesideOneSteadyWallIsNotStuck), TEST(lostLineWithJammedWheelsIsStuck),
   TEST(wheelsSlippingAgainstAWallIsStuck), TEST(stalledWheelOnTheLineIsCaughtFast),
@@ -853,6 +937,9 @@ const struct { const char* name; void (*run)(); } tests[] = {
   TEST(placeNeedsAFullWindow), TEST(placeTellsLeftFromRight), TEST(placeForgetsWhatItSawBeforeATurn), TEST(placeOfSteadyReadings), TEST(placeAgreesWithTheTraining),
   TEST(runIsLoggedFiveTimesASecond), TEST(stateChangeIsLoggedAtOnce), TEST(lastRowShowsTheMomentBeforeTheStop),
   TEST(longRunKeepsTheNewestRows), TEST(statsAreCounted),
+  TEST(wifiStaysOffWhileDriving), TEST(exitLogIsServed), TEST(fullLogIsServedWhole), TEST(setupFaultIsServed),
+  TEST(noAccessPointIsTriedOnce), TEST(silentVisitorDoesNotBlockTheNext), TEST(visitorWhoLeavesIsDropped),
+  TEST(logCanBeDownloadedTwice),
 };
 
 int main() {
