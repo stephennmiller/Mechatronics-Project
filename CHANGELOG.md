@@ -6,6 +6,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **Wiring (README):** it said the L298N's `5V` output can power the UNO. It must not: remove the 5V-EN jumper, feed the L298N's `5V` terminal from the UNO's 5V pin, and feed the UNO's `VIN` from the battery
+- README parts list: added the wheel encoders, fuse, power switch and motor noise capacitors
+
 ## [v3.0.0](https://github.com/stephennmiller/Mechatronics-Project/releases/tag/v3.0.0) - 2026-12-22 ([#50](https://github.com/stephennmiller/Mechatronics-Project/pull/50), [#51](https://github.com/stephennmiller/Mechatronics-Project/pull/51), [#52](https://github.com/stephennmiller/Mechatronics-Project/pull/52), [#53](https://github.com/stephennmiller/Mechatronics-Project/pull/53), [#54](https://github.com/stephennmiller/Mechatronics-Project/pull/54), [#55](https://github.com/stephennmiller/Mechatronics-Project/pull/55))
 
 ### Added

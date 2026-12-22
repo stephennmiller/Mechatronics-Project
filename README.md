@@ -31,7 +31,11 @@ This project implements a maze-solving robot using an Arduino UNO R4 WiFi. The r
 | 1 | L298N dual H-bridge motor driver | Motor control | Channel A drives both left motors in parallel, channel B both right motors |
 | 4 | IR reflectance sensors (analog) | Line detection | Mounted in a row across the front; detect black tape on light surface |
 | 3 | HC-SR04 ultrasonic sensors | Wall detection | Front, left, and right facing; 2-200 cm range |
+| 4 | LM393 slot-type speed sensors + 20-slot disks, 25 mm | Wheel encoders | One sensor and one disk per wheel |
 | 1 | 8V battery pack (e.g., 6xAA or 2S LiPo) | Power supply | Must supply enough current for 4 motors + logic; the battery monitor reads up to 9.4 V |
+| 1 | Fuse, 5x20 mm, 3.15 A slow-blow + in-line holder | Short-circuit protection | On the battery's positive lead, before the switch |
+| 1 | Power switch, 5 A at 28 V DC or more | Main power | Check the DC rating; many small toggles are rated for AC only |
+| 4 | Ceramic capacitors, 100 nF, 50 V | Motor noise suppression | One soldered across each motor's tabs |
 | 2 | Resistors for voltage divider, 56k + 10k | Battery monitoring | Scale the pack down to under 1.43 V for analog pin A4; on the shield, with 100 nF from A4 to GND |
 | 1 | Robot chassis / frame | Structure | Must fit 4 motors, sensors, and the UNO R4 |
 | 1 | Arduino Proto Shield Rev3 + stacking headers | Carries the MCP23008, 5V/GND bus, battery divider and ENA/ENB pull-downs | Build steps and hole map: [docs/SHIELD_BUILD.md](docs/SHIELD_BUILD.md) |
@@ -50,9 +54,9 @@ This project implements a maze-solving robot using an Arduino UNO R4 WiFi. The r
 - IN1–IN4 come from an MCP23008 I/O expander on a proto shield, wired to the UNO's Qwiic socket (`Wire1`, 3.3 V, address 0x20: A0–A2 to GND, RESET to 3.3 V, 4.7 kΩ pull-ups on SDA/SCL, 100 nF across VDD/VSS). A 3.3 V high is above the L298's 2.3 V input threshold
 - If the expander does not answer at startup, or stops answering during a run, the robot stops and enters the error state
 
-- Connect the L298N's `VCC` to the battery pack positive terminal (through the power switch)
+- Connect the L298N's `VCC` to the battery pack positive terminal (through the fuse, then the power switch)
 - Connect the L298N's `GND` to common ground (shared with Arduino GND)
-- The L298N's `5V` output can power the Arduino's 5V pin when not on USB, or feed the UNO's `VIN` from the battery instead
+- Remove the L298N's `5V-EN` jumper. Its `5V` terminal is then an input: feed it from the UNO's 5V pin, and feed the UNO's `VIN` from the battery, after the power switch. Never power the UNO from the L298N's `5V` terminal; two regulators would fight on one rail
 - Two TT motors per channel can draw ~2 A at stall, the L298N's per-channel limit. The firmware backs off when a side driven at `STALL_MIN_PWM` or more has no encoder edges for `STALL_TIMEOUT_MS`; slower stalls are not caught, so don't hold the robot stalled
 - The ENA/ENB jumpers must be **removed** — the PWM pins replace them
 - 10 kΩ pull-downs from D5 (ENA) and D6 (ENB) to GND sit on the proto shield ([docs/SHIELD_BUILD.md](docs/SHIELD_BUILD.md)). While the UNO resets or takes an upload the PWM pins float, and the MCP23008 (RESET tied to 3.3 V) keeps driving the last direction; the pull-downs keep both channels off until `setup()` drives the PWM pins
