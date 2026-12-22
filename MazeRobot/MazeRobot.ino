@@ -244,7 +244,9 @@ enum USIndex : uint8_t { US_FRONT = 0, US_LEFT = 1, US_RIGHT = 2, NUM_US_SENSORS
 #define EXIT_CONFIRM_MM     700   // Drive this far with every side open before calling it the exit. Must be
                                   // longer than a corridor is wide. Needs 1.3 m clear ahead of the exit, 1 m each side
 #define CROSSING_MIN_MM     200   // An open stretch shorter than this is missed echoes, not a crossing
-#define DEBOUNCE_COUNT        3   // Wall-switch and junction debounce cycles
+#define JUNCTION_ENTRY_MM   200   // Drive this far into a junction before turning, so it turns near the middle (suits
+                                  // 50-60 cm corridors). Raise it if the tail clips the corridor, lower it if the nose hits the far wall
+#define DEBOUNCE_COUNT        3   // Consecutive loops before a wall switch, or before an open stretch has ended
 #define WALL_TRANSITION_DEBOUNCE 5 // Consecutive readings before line->wall switch
 
 // -- PID Tuning --
@@ -756,7 +758,7 @@ unsigned long pendingTurnDuration = TURN_90_DURATION;  // Duration for the next 
 // See JunctionStrategy enum in Section 5 for options.
 JunctionStrategy junctionStrategy = STRATEGY_LEFT_WALL;
 uint8_t junctionCount = 0;  // Junction counter for STRATEGY_ALTERNATING
-uint8_t junctionDebounce = 0;              // Consecutive loops with both sides open
+int32_t junctionTicks = 0;                 // Sum of odomTicks[] where the robot entered the junction
 Timer junctionCooldown = { 0, 0, false };  // Ignores junctions just after a junction turn
 float openMm = 0;                          // Length of the last stretch driven with every side open (see isExitFound())
 uint8_t closedLoops = DEBOUNCE_COUNT;      // Loops since every side was last open; DEBOUNCE_COUNT = not in an open stretch
@@ -862,6 +864,7 @@ void startTurn(TurnDir dir, RobotState afterState, unsigned long duration = TURN
   returnState = afterState;
   openMm = 0;  // What was open before the turn says nothing about the new direction
   closedLoops = DEBOUNCE_COUNT;
+  junctionTicks = odomTicks[0] + odomTicks[1];
 
   // Spin: one side forward, other side backward
   if (dir == TURN_LEFT) {
@@ -1254,11 +1257,13 @@ void followWall() {
   // a T if there is a wall ahead, a four-way if not. Both get the same turn.
   // Walls on both sides are a corridor. One open side is not a junction: Step 3
   // follows the remaining wall, straight past the opening.
-  // Don't count loops with every side beyond EXIT_THRESHOLD: that may be the
-  // exit. Drive on until isExitFound() has seen enough, or the walls come back.
+  // The side sensors see the opening while the robot is still in the corridor, so
+  // it drives JUNCTION_ENTRY_MM further in first. With every side beyond
+  // EXIT_THRESHOLD it may be the exit: then it drives on until isExitFound() has
+  // seen enough, or the walls come back.
   bool bothSidesOpen = (distFiltered[US_LEFT]  > WALL_FAR_THRESH &&
                         distFiltered[US_RIGHT] > WALL_FAR_THRESH);
-  bool maybeExit = (closedLoops == 0);
+  bool maybeExit = (closedLoops < DEBOUNCE_COUNT);
   bool leavingJunction = !timerExpired(&junctionCooldown);
 
   // A wall beside the robot again after an open stretch: it was a crossing with
@@ -1269,7 +1274,6 @@ void followWall() {
   if (wallBack && closedLoops >= DEBOUNCE_COUNT && openMm >= CROSSING_MIN_MM) {
     openMm = 0;
     if (!leavingJunction) {
-      junctionDebounce = 0;
       timerStart(&junctionCooldown, JUNCTION_COOLDOWN_MS);
       startBackupAndTurn(getJunctionTurn(), STATE_WALL_FOLLOWING);
       return;
@@ -1279,9 +1283,9 @@ void followWall() {
   // The raw readings must agree: one missed echo on each side is enough to lift
   // both filtered distances past WALL_FAR_THRESH for several loops.
   bool rawSidesOpen = (dist[US_LEFT] > WALL_FAR_THRESH && dist[US_RIGHT] > WALL_FAR_THRESH);
-  junctionDebounce = (bothSidesOpen && rawSidesOpen && !maybeExit && !leavingJunction) ? junctionDebounce + 1 : 0;
-  if (junctionDebounce >= DEBOUNCE_COUNT) {
-    junctionDebounce = 0;
+  int32_t ticks = odomTicks[0] + odomTicks[1];
+  if (!bothSidesOpen || !rawSidesOpen || leavingJunction) junctionTicks = ticks;  // Not in a junction, or not yet
+  if (!maybeExit && (ticks - junctionTicks) * 0.5f * MM_PER_TICK >= JUNCTION_ENTRY_MM) {
     timerStart(&junctionCooldown, JUNCTION_COOLDOWN_MS);
     startTurn(getJunctionTurn(), STATE_WALL_FOLLOWING);
     return;
@@ -1469,6 +1473,7 @@ void switchToWallMode() {
   pidReset(&pidWall);
   followRightWall = true;
   wallSwitchCounter = 0;
+  junctionTicks = odomTicks[0] + odomTicks[1];
 }
 
 // isExitFound: Check if the robot has reached the maze exit.

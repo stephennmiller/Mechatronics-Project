@@ -201,12 +201,87 @@ void fourWayTurnsOnceAndDrivesOut() {
   walls(80, 80, 80);
   CHECK(runUntil(STATE_TURNING, 1000) >= 0);
   CHECK(runUntil(STATE_WALL_FOLLOWING, 1000) >= 0);
-  runFor(500);  // still in the middle, with every side open
+  runFor(900);  // about 30 cm: driving out, with every side still open
   CHECK(currentState == STATE_WALL_FOLLOWING);
   CHECK(pwm[0] == pwm[1] && pwm[0] > 0);
   walls(80, 25, 25);
   runFor(2000);
   CHECK(junctionCount == 1);
+}
+
+float drivenMm() { return (odomTicks[0] + odomTicks[1]) * 0.5f * MM_PER_TICK; }
+
+// The side sensors sit ahead of the wheels: when they see the opening, the robot itself is still in the corridor.
+void junctionIsEnteredBeforeTurning() {
+  bootIntoCorridor(80);
+  walls(80, 80, 80);
+  float start = drivenMm();
+  while (currentState == STATE_WALL_FOLLOWING && drivenMm() - start < 1000) {
+    step();
+    if (currentState == STATE_WALL_FOLLOWING && drivenMm() - start > 50) CHECK(pwm[0] == pwm[1] && pwm[0] > 0);
+  }
+  CHECK(currentState == STATE_TURNING);
+  CHECK(drivenMm() - start >= 200 && drivenMm() - start <= 320);
+}
+
+void tightTJunctionTurnsWithoutBackingUp() {  // 40 cm corridor: 37 cm ahead as the sides open, and closer on the way in
+  bootIntoCorridor(37);
+  walls(37, CLEAR, CLEAR);
+  float start = drivenMm();
+  for (int i = 0; i < 200 && currentState == STATE_WALL_FOLLOWING; i++) {
+    step();
+    wallFront = 37 - (drivenMm() - start) / 10;
+  }
+  CHECK(currentState == STATE_TURNING);
+  CHECK(junctionCount == 1);
+  CHECK(timesEntered(STATE_BACKING_UP) == 0);
+}
+
+void shortGapOnBothSidesIsNotAJunction() {
+  bootIntoCorridor(CLEAR);
+  walls(80, 80, 80);
+  runFor(350);  // about 10 cm
+  walls(CLEAR, 25, 25);
+  runFor(3000);
+  CHECK(junctionCount == 0);
+  CHECK(timesEntered(STATE_TURNING) == 0);
+}
+
+void lineDriveDoesNotCountAsTheDriveIn() {  // the tape ends right at a junction
+  boot();
+  walls(CLEAR, CLEAR, CLEAR);
+  runFor(1500);
+  for (bool& t : tape) t = false;
+  walls(80, 25, 25);
+  CHECK(runUntil(STATE_MODE_SWITCH, 1000) >= 0);
+  walls(80, 80, 80);
+  CHECK(runUntil(STATE_WALL_FOLLOWING, 1000) >= 0);
+  float start = drivenMm();
+  CHECK(runUntil(STATE_TURNING, 2000) >= 0);
+  CHECK(drivenMm() - start >= 190);
+}
+
+void halfTheEchoesMissedIsNotAJunction() {  // the smoothed distances say open all along
+  bootIntoCorridor(80);
+  for (int i = 0; i < 100; i++) {
+    wallLeft = wallRight = (i % 4 < 2) ? CLEAR : 25;
+    step();
+  }
+  CHECK(junctionCount == 0);
+}
+
+void aTurnStartsTheDriveInAgain() {
+  bootIntoCorridor(CLEAR);
+  walls(80, 80, 80);
+  runFor(500);
+  jammed[0] = jammed[1] = true;  // so it backs up and turns before it is far enough in
+  CHECK(runUntil(STATE_TURNING, 1500) >= 0);
+  CHECK(junctionCount == 0);
+  jammed[0] = jammed[1] = false;
+  CHECK(runUntil(STATE_WALL_FOLLOWING, 1000) >= 0);
+  float start = drivenMm();
+  CHECK(runUntil(STATE_TURNING, 2000) >= 0);
+  CHECK(drivenMm() - start >= 190);
 }
 
 void exitIsFoundWithoutTurning(int extraLoops) {  // left and right are read on alternate loops
@@ -232,6 +307,17 @@ void oneShortFrontReadingAtTheExitIsIgnored() {
   walls(CLEAR, 150, 150);
   while (distFiltered[US_LEFT] <= WALL_FAR_THRESH || distFiltered[US_RIGHT] <= WALL_FAR_THRESH) step();
   wallFront = 90;
+  step();
+  wallFront = CLEAR;
+  CHECK(runUntil(STATE_EXIT_FOUND, 4000) >= 0);
+  CHECK(timesEntered(STATE_TURNING) == 0);
+}
+
+void oneShortFrontReadingFurtherOutIsIgnored() {  // by now it has driven far enough in for a junction turn
+  bootIntoCorridor(CLEAR);
+  walls(CLEAR, CLEAR, CLEAR);
+  runFor(1200);
+  wallFront = 30;
   step();
   wallFront = CLEAR;
   CHECK(runUntil(STATE_EXIT_FOUND, 4000) >= 0);
@@ -382,7 +468,10 @@ const struct { const char* name; void (*run)(); } tests[] = {
   TEST(wheelsSlippingAgainstAWallIsStuck), TEST(stalledWheelOnTheLineIsCaughtFast),
   TEST(longCorridorIsDrivenStraight), TEST(jammedInACorridorIsStuck), TEST(oneJammedSideInACorridorIsStuck),
   TEST(openingOnOneSideIsNotAJunction),
-  TEST(tJunctionTurnsOnce), TEST(fourWayTurnsOnceAndDrivesOut),
+  TEST(tJunctionTurnsOnce), TEST(junctionIsEnteredBeforeTurning), TEST(tightTJunctionTurnsWithoutBackingUp),
+  TEST(shortGapOnBothSidesIsNotAJunction), TEST(halfTheEchoesMissedIsNotAJunction), TEST(lineDriveDoesNotCountAsTheDriveIn),
+  TEST(aTurnStartsTheDriveInAgain),
+  TEST(oneShortFrontReadingFurtherOutIsIgnored), TEST(fourWayTurnsOnceAndDrivesOut),
   TEST(exitIsFoundReadingLeftFirst), TEST(exitIsFoundReadingRightFirst),
   TEST(exitIsFoundWithThingsBesideIt), TEST(oneShortFrontReadingAtTheExitIsIgnored),
   TEST(longCrossingIsAJunctionNotTheExit), TEST(longCrossingDrivenAtAnAngleIsAJunction),

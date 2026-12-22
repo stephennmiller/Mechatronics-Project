@@ -57,7 +57,7 @@ The distance snapshot and PID saturation timer are captured fresh whenever the r
 
 ## Junctions
 
-In `WALL_FOLLOWING`, a junction is open (more than `WALL_FAR_THRESH`, 50 cm) on both sides for `DEBOUNCE_COUNT` loops: a T if there is a wall ahead, a four-way if not. `junctionStrategy` picks the turn. Walls on both sides are a corridor. One open side is not a junction: the robot follows the remaining wall, straight past the opening. The raw side readings must agree with the filtered ones, so a missed echo does not look like a junction.
+In `WALL_FOLLOWING`, a junction is open (more than `WALL_FAR_THRESH`, 50 cm) on both sides for `JUNCTION_ENTRY_MM` (200 mm) of driving: a T if there is a wall ahead, a four-way if not. The side sensors are ahead of the wheels, so at the first open reading the robot itself is still in the corridor and would clip the walls if it turned there. `junctionStrategy` picks the turn. Walls on both sides are a corridor. One open side is not a junction: the robot follows the remaining wall, straight past the opening. The raw side readings must agree with the filtered ones, so a missed echo does not look like a junction.
 
 When all three raw readings are beyond `EXIT_THRESHOLD` (100 cm), the robot is either out of the maze or in a crossing with long arms. It can't tell which from where it stands, so it drives on and measures the distance with the encoders (`isExitFound()`):
 

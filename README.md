@@ -194,6 +194,7 @@ Tune these values in **Section 3** of `MazeRobot.ino`:
 | `BATT_VREF` | Trim once so the `BATT` reading in the serial monitor matches a meter on the pack. |
 | `TRIM_*` | If the robot drifts, adjust per-motor offsets (+/- 30). |
 | `TURN_90_DURATION` | Run a turn test and adjust until the robot turns exactly 90 degrees. |
+| `JUNCTION_ENTRY_MM` | How far to drive into a junction before turning (200, for 50-60 cm corridors). Raise it if the tail clips the corridor walls, lower it if the nose hits the far wall. Calibrate `TURN_90_DURATION` first. |
 | `EXIT_CONFIRM_MM` | How far to drive in the open before calling it the exit (700). Keep it longer than your corridors are wide. |
 | `KP/KI/KD_LINE/WALL` | Start with Kp only, increase until oscillation, back off 20%, then add Kd and Ki. |
 
