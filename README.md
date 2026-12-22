@@ -172,6 +172,30 @@ sim/run.py my_maze.txt cell=45 speed=300
 
 The robot's shape and sensor positions come from the CAD model. Its speed, motor response, turn rate and sensor noise are estimates, so trust the simulator to find mistakes in the logic, not to choose PID gains or `TURN_90_DURATION`. To bring it closer to the real robot, measure these and change them in the settings block at the top of `sim/sim.cpp`: speed at PWM 150 (`speed`), the lowest PWM that moves it (`startPwm`) and the angle turned in `TURN_90_DURATION` (a smaller `track` turns further).
 
+## Place Network (experimental)
+
+A small neural network guesses where the robot is while it follows walls: corridor, left open, right open, junction, dead end or outside the maze. It reads the last 8 distances of the three ultrasonic sensors (about 0.4 s). **It only advises:** the sketch prints the guess to the serial monitor (`PLACE junction`) and never drives by it.
+
+It was trained on simulated robots in random mazes, then scored once on `sim/mazes/`, which it never saw (1 = always right, every place counting the same):
+
+| | Every echo heard | without dead ends | 10% of echoes missed | without dead ends |
+|---|---|---|---|---|
+| Distance limits the robot uses today | 0.628 | 0.760 | 0.462 | 0.566 |
+| The same kind of limits, tuned on the training drives | 0.749 | 0.765 | 0.633 | 0.656 |
+| Network | 0.761 | 0.760 | 0.660 | 0.679 |
+
+With every echo heard, the network only adds dead ends, and tuned limits do that about as well. With missed echoes it is slightly better than tuned limits. Two things to know about the first row: today's limits have no rule for a dead end as such (15 cm ahead is where the robot brakes), and the robot also waits a while before it believes a junction or an exit, which these single guesses do not. About one in four "dead end" guesses is wrong, so don't drive by it.
+
+All of this is simulated; it has not been tried on the robot. On a bare UNO R4 WiFi it takes 0.22 ms per guess.
+
+To train it again, for example after moving a sensor or changing `PLACE_EVERY_MS` (needs numpy):
+
+```bash
+ml/train.py collect && ml/train.py train && test/run.sh
+```
+
+`ml/train.py score` repeats the comparison above. `ml/BoardCheck` checks the network on a bare board; the commands are at the top of the sketch.
+
 ## Calibration
 
 ### IR Auto-Calibration (at startup)

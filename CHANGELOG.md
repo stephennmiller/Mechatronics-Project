@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `EXIT_CONFIRM_MM` (700 mm) and `CROSSING_MIN_MM` (200 mm) in Section 3, for telling the exit from a crossing
 - `JUNCTION_COOLDOWN_MS` (Section 3, 1500 ms): junctions are ignored for this long after a junction turn starts
 - `JUNCTION_MIN_MM` (Section 3, 100 mm): how far both sides must stay open before a wall ahead counts as a T-junction
+- `MazeRobot/PlaceNet.h`: a small neural network that guesses where in the maze the robot is from its last 8 distance readings (`PLACE_EVERY_MS`, Section 3). It prints the guess and does not drive. `ml/train.py` trains it in the simulator; `ml/BoardCheck` checks it on a bare board
 
 ### Changed
 
