@@ -1,0 +1,5 @@
+# Line mazes use cell 100, so positions are in meters.
+cell 100
+start 0,0 0
+tape 40  -0.2,0  1.2,0  1.2,1  2.4,1  2.4,0.2  3.4,0.2
+goal 3.3,0.2

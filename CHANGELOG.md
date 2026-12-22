@@ -13,6 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Wheel-stall detection (signal 4 in `checkStuck()`): a side driven at `STALL_MIN_PWM` (120) or more with no encoder edge for `STALL_TIMEOUT_MS` (300 ms) triggers the back-up-and-turn recovery, so a stall no longer overloads the L298N for 3 s. It covers line following, wall following and spin turns
 - **Wiring:** C6, 100 nF from A4 to GND on the shield, filters motor noise off the battery reading
 - `docs/SHIELD_PCB_SPEC.md`: draft spec for a custom shield PCB to replace the hand-wired proto shield
+- `test/run.sh`: runs the real sketch on a computer against scripted sensor readings
+- `sim/run.py`: drives the real sketch around virtual mazes, with a pass or fail per scenario and a replay to watch in a browser
+- `JUNCTION_ENTRY_MM` (Section 3, 200 mm): how far the robot drives into a junction before it turns
+- `EXIT_CONFIRM_MM` (700 mm) and `CROSSING_MIN_MM` (200 mm) in Section 3, for telling the exit from a crossing
+- `JUNCTION_COOLDOWN_MS` (Section 3, 1500 ms): junctions are ignored for this long after a junction turn starts
+- `JUNCTION_MIN_MM` (Section 3, 100 mm): how far both sides must stay open before a wall ahead counts as a T-junction
 
 ### Changed
 
@@ -21,6 +27,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `VOLTAGE_THRESHOLD` 6.5 → 6.8 V (3.4 V per cell), to keep VIN above the R4's 6 V minimum when a stall sags the pack
 - `TURN_SPEED` 75 → 180 and `BACKUP_SPEED` 75 → 110. At 75 the four TT motors (through the L298N on 2S) give under half the torque a ~1 kg skid-steer needs to scrub round in a spin turn, and backing up may not start on a low battery. `TURN_90_DURATION` must be recalibrated on the floor
 - Line-lost creep in `followLine()` runs at `SLOW_SPEED` (100) instead of half of it (50), which may not start on a low battery
+
+### Fixed
+
+- Stuck watchdog false alarms: with nothing in range ahead, no distance changed while driving, so the robot declared itself stuck every 3 s and stopped in `STATE_ERROR` after 10 s, on an open line maze or in a straight corridor. Wheel encoder edges on both sides now also count as movement when nothing is within `WALL_FAR_THRESH` ahead
+- A straight corridor was taken for a T-junction, so the robot kept turning left into the wall. A junction is now open on both sides, whatever is ahead, which also catches a T whose far wall is 30-50 cm away
+- The same junction set off one turn after another. After a junction turn the robot now drives straight out before it looks for the next one
+- At the exit the robot saw a four-way and turned before it stopped. Junctions now have to last, and readings beyond `EXIT_THRESHOLD` on all three sensors no longer count towards one
+- The robot steered to 25 cm from one wall whatever the corridor width, which put it 2-3 cm from the other wall in a 40 cm corridor. It now steers for the middle, and beside a single wall it keeps the distance it had there. `WALL_SETPOINT` is only the starting value
+- The robot drove past an opening on one side, even if it was the only way out. `STRATEGY_LEFT_WALL` now turns into openings on the left and `STRATEGY_RIGHT_WALL` into openings on the right, **dead ends included**
+- The robot turned at the edge of a junction, as soon as the side sensors saw it, and clipped the walls or drove back the way it came. It now drives `JUNCTION_ENTRY_MM` in first
+- The robot stopped inside the maze, thinking it was out, at crossings with long arms and just after some junction turns. It now drives `EXIT_CONFIRM_MM` with every side open before it stops, so **it stops about 70 cm past the exit and needs 1.3 m clear ahead of it and 1 m to each side**. If a wall comes back first it was a crossing, and it takes the junction turn
+- Two missed ultrasonic echoes, one on each side, could set off a junction turn in a straight corridor
+- Stopped by a wall ahead, the robot turned away from the wall it had last noted beside it. That note says nothing at a T, and is never made in corridors wider than about 60 cm, so it could turn the wrong way at a T in a 40 cm corridor (where the far wall comes before the drive-in ends) and at corners in 80 cm corridors. It now turns to the side that is open, and makes the junction turn when both are
+- IR calibration got tape and floor the wrong way round when the tape was under only the middle sensors. **Calibration steps changed:** start centered on the line, sweep both ways so all four sensors cross the tape, and end on the line (README)
+- Section 9 and 10 header comments described the steering backwards (the code was right)
 
 ## [v2.0.0](https://github.com/stephennmiller/Mechatronics-Project/releases/tag/v2.0.0) - 2026-12-16 ([#39](https://github.com/stephennmiller/Mechatronics-Project/pull/39), [#40](https://github.com/stephennmiller/Mechatronics-Project/pull/40))
 

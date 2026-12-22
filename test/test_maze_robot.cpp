@@ -1,0 +1,778 @@
+// Runs the real MazeRobot.ino on a computer against scripted sensor readings
+// and checks what it decides. There is no physics: nothing here says how far
+// the robot really drives or turns.
+#include "Arduino.h"
+#include <sys/wait.h>
+#include <unistd.h>
+#include <vector>
+
+unsigned long irNoiseSeed();  // The Arduino build adds this prototype itself
+#include "../MazeRobot/MazeRobot.ino"
+
+// --- The scripted world ---------------------------------------------------
+const int CLEAR = 999;  // cm, beyond the ultrasonic range: no echo
+
+int wallFront = CLEAR, wallLeft = CLEAR, wallRight = CLEAR;  // cm
+bool tape[4] = {true, true, true, true};                     // which IR sensors are over the tape
+bool tapeReadsHigh = true;
+bool booting = true;             // setup() is still calibrating the IR sensors
+bool jammed[2] = {false, false}; // wheels on this side cannot turn
+
+unsigned long clockUs = 0;
+int adcRef = AR_DEFAULT;
+int pwm[2];
+uint8_t directionBits;
+void (*isrOnPin[20])();
+double edgeDebt[2];
+
+unsigned long nowUs() { return clockUs; }
+
+void tick(unsigned long us) {
+  clockUs += us;
+  static const int encoderPins[2][2] = {{PIN_ENC_LF, PIN_ENC_LR}, {PIN_ENC_RF, PIN_ENC_RR}};
+  for (int side = 0; side < 2; side++) {
+    int dir = (directionBits >> (2 * side)) & 3;  // 1 forward, 2 backward, 0 or 3 not driven
+    bool turning = pwm[side] >= 60 && (dir == 1 || dir == 2) && !jammed[side];
+    if (!turning) continue;
+    edgeDebt[side] += us * 1e-6 * pwm[side] * 33.0 / BASE_SPEED;  // about 33 slots/s per wheel at BASE_SPEED
+    for (; edgeDebt[side] >= 1; edgeDebt[side] -= 1)
+      for (int pin : encoderPins[side]) if (isrOnPin[pin]) isrOnPin[pin]();
+  }
+}
+
+int analogRead(int pin) {
+  tick(20);
+  if (pin == PIN_BATTERY) return adcRef == AR_INTERNAL ? (int)(8.0 / VOLTAGE_SCALE) : 0;  // 8.0 V pack
+  int i = pin - PIN_IR1;
+  bool sweep = booting && clockUs > 1100000;  // calibration phase 2: tape passes under each sensor in turn
+  bool onTape = sweep ? (int)(clockUs / 250000 % 4) == i : tape[i];
+  return onTape == tapeReadsHigh ? 800 : 60;
+}
+
+unsigned long pingCm(int trig, int maxCm) {
+  int cm = trig == PIN_TRIG_FRONT ? wallFront : trig == PIN_TRIG_LEFT ? wallLeft : wallRight;
+  tick(450 + 57ul * (cm > maxCm ? maxCm : cm));
+  return cm > maxCm ? 0 : cm;
+}
+
+void analogReference(int ref) { adcRef = ref; }
+void analogWrite(int pin, int value) { pwm[pin == PIN_ENB] = value; }
+void attachInterrupt(int pin, void (*isr)(), int) { isrOnPin[pin] = isr; }
+bool expanderWrite(uint8_t reg, uint8_t value) { if (reg == EXP_REG_OLAT) directionBits = value; return true; }
+
+// --- Driving the sketch ---------------------------------------------------
+std::vector<RobotState> entries;  // every state the robot has entered, in order
+
+int timesEntered(RobotState s) {
+  int n = 0;
+  for (RobotState e : entries) n += e == s;
+  return n;
+}
+
+void step() {
+  RobotState before = currentState;
+  loop();
+  tick(50);
+  if (currentState != before) entries.push_back(currentState);
+}
+
+void runFor(unsigned long ms) {
+  for (unsigned long start = millis(); millis() - start < ms;) step();
+}
+
+// Runs until the robot enters state s. Returns the ms it took, or -1 if it did not within limitMs.
+long runUntil(RobotState s, unsigned long limitMs) {
+  unsigned long start = millis();
+  while (currentState != s && millis() - start < limitMs) step();
+  return currentState == s ? (long)(millis() - start) : -1;
+}
+
+void walls(int front, int left, int right) { wallFront = front; wallLeft = left; wallRight = right; }
+
+// Calibrates, then leaves the robot centered: 19 mm tape under the middle two of four sensors 16 mm apart.
+void boot() {
+  setup();
+  booting = false;
+  tape[0] = tape[3] = false;
+  tape[1] = tape[2] = true;
+}
+
+// Drive off the end of the tape into a corridor, the way the robot really gets into wall mode.
+void bootIntoCorridor(int front) {
+  boot();
+  for (bool& t : tape) t = false;
+  walls(front, 25, 25);
+  runUntil(STATE_WALL_FOLLOWING, 2000);
+  entries.clear();
+}
+
+// --- Checks ---------------------------------------------------------------
+int failures = 0;
+#define CHECK(cond) do { \
+  if (!(cond)) { failures++; printf("    line %d: expected %s\n", __LINE__, #cond); } \
+} while (0)
+
+// Line maze
+void openLineMazeIsNotStuck() {
+  boot();
+  runFor(12000);
+  CHECK(currentState == STATE_LINE_FOLLOWING);
+  CHECK(timesEntered(STATE_BACKING_UP) == 0);
+}
+
+void lineBesideOneSteadyWallIsNotStuck() {
+  walls(CLEAR, 30, CLEAR);
+  boot();
+  runFor(12000);
+  CHECK(timesEntered(STATE_BACKING_UP) == 0);
+}
+
+void lostLineWithJammedWheelsIsStuck() {  // creeps at SLOW_SPEED, below what the stall check covers
+  boot();
+  for (bool& t : tape) t = false;
+  jammed[0] = jammed[1] = true;
+  long ms = runUntil(STATE_BACKING_UP, 5000);
+  CHECK(ms > 2500 && ms < 3500);
+}
+
+void wheelsSlippingAgainstAWallIsStuck() {  // the encoders turn, but the wall ahead gets no closer
+  walls(18, CLEAR, CLEAR);
+  boot();
+  long ms = runUntil(STATE_BACKING_UP, 5000);
+  CHECK(ms > 2500 && ms < 3500);
+}
+
+void stalledWheelOnTheLineIsCaughtFast() {
+  boot();
+  runFor(1000);
+  jammed[1] = true;
+  long ms = runUntil(STATE_BACKING_UP, 2000);
+  CHECK(ms > 200 && ms < 500);
+}
+
+// Wall maze
+void longCorridorIsDrivenStraight() {
+  bootIntoCorridor(CLEAR);
+  runFor(12000);
+  CHECK(currentState == STATE_WALL_FOLLOWING);
+  CHECK(timesEntered(STATE_TURNING) == 0);
+  CHECK(timesEntered(STATE_BACKING_UP) == 0);
+}
+
+void jammedInACorridorIsStuck() {  // tight corridors also run at SLOW_SPEED
+  bootIntoCorridor(CLEAR);
+  runFor(500);
+  jammed[0] = jammed[1] = true;
+  long ms = runUntil(STATE_BACKING_UP, 5000);
+  CHECK(ms > 2500 && ms < 3500);
+}
+
+void oneJammedSideInACorridorIsStuck() {
+  bootIntoCorridor(CLEAR);
+  runFor(500);
+  jammed[1] = true;
+  long ms = runUntil(STATE_BACKING_UP, 5000);
+  CHECK(ms > 2500 && ms < 3500);
+}
+
+void openingOnTheRightIsPassed() {  // left-hand rule: straight on comes before right
+  bootIntoCorridor(CLEAR);
+  wallRight = CLEAR;
+  runFor(1000);
+  CHECK(junctionCount == 0);
+  CHECK(!followRightWall);  // follows the wall that is still there, past the opening
+}
+
+void tJunctionTurnsOnce() {  // the far wall of a 40 cm corridor is 40 cm ahead as the side walls end
+  bootIntoCorridor(40);
+  walls(40, CLEAR, CLEAR);
+  CHECK(runUntil(STATE_TURNING, 1000) >= 0);
+  CHECK(pendingTurn == TURN_LEFT);
+  walls(CLEAR, CLEAR, 25);  // now facing down the cross corridor, with the stem still open on one side
+  runFor(600);
+  walls(CLEAR, 25, 25);
+  runFor(3000);
+  CHECK(junctionCount == 1);
+  CHECK(timesEntered(STATE_TURNING) == 1);
+}
+
+void fourWayTurnsOnceAndDrivesOut() {
+  bootIntoCorridor(80);
+  walls(80, 80, 80);
+  CHECK(runUntil(STATE_TURNING, 1000) >= 0);
+  CHECK(runUntil(STATE_WALL_FOLLOWING, 1000) >= 0);
+  runFor(900);  // about 30 cm: driving out, with every side still open
+  CHECK(currentState == STATE_WALL_FOLLOWING);
+  CHECK(pwm[0] == pwm[1] && pwm[0] > 0);
+  walls(80, 25, 25);
+  runFor(2000);
+  CHECK(junctionCount == 1);
+}
+
+float drivenMm() { return (odomTicks[0] + odomTicks[1]) * 0.5f * MM_PER_TICK; }
+
+// The side sensors sit ahead of the wheels: when they see the opening, the robot itself is still in the corridor.
+void junctionIsEnteredBeforeTurning() {
+  bootIntoCorridor(80);
+  walls(80, 80, 80);
+  float start = drivenMm();
+  while (currentState == STATE_WALL_FOLLOWING && drivenMm() - start < 1000) {
+    step();
+    if (currentState == STATE_WALL_FOLLOWING && drivenMm() - start > 50) CHECK(pwm[0] == pwm[1] && pwm[0] > 0);
+  }
+  CHECK(currentState == STATE_TURNING);
+  CHECK(drivenMm() - start >= 200 && drivenMm() - start <= 320);
+}
+
+void tightTJunctionTurnsWithoutBackingUp() {  // 40 cm corridor: 37 cm ahead as the sides open, and closer on the way in
+  bootIntoCorridor(37);
+  walls(37, CLEAR, CLEAR);
+  float start = drivenMm();
+  for (int i = 0; i < 200 && currentState == STATE_WALL_FOLLOWING; i++) {
+    step();
+    wallFront = 37 - (drivenMm() - start) / 10;
+  }
+  CHECK(currentState == STATE_TURNING);
+  CHECK(junctionCount == 1);
+  CHECK(timesEntered(STATE_BACKING_UP) == 0);
+}
+
+// A T in a 40 cm corridor: the far wall is 32 cm ahead as the sides open, too near to drive JUNCTION_ENTRY_MM in.
+// The right side opens a few loops before the left, as it does when the robot is at a slight angle.
+void driveIntoATightT() {
+  bootIntoCorridor(32);
+  float start = drivenMm();
+  wallRight = CLEAR;
+  for (int i = 0; i < 400 && currentState == STATE_WALL_FOLLOWING; i++) {
+    if (i == 6) wallLeft = CLEAR;
+    step();
+    wallFront = 32 - (drivenMm() - start) / 10;
+  }
+}
+
+void frontWallInATightTTurnsLeft() {
+  driveIntoATightT();
+  CHECK(currentState == STATE_BACKING_UP);  // stopped by the wall, not by the drive-in
+  CHECK(runUntil(STATE_TURNING, 1000) >= 0);
+  CHECK(pendingTurn == TURN_LEFT);          // the left-hand rule, whichever wall it last had beside it
+}
+
+void tightTIsLeftWithoutASecondTurn() {
+  driveIntoATightT();
+  CHECK(runUntil(STATE_TURNING, 1000) >= 0);
+  CHECK(runUntil(STATE_WALL_FOLLOWING, 1000) >= 0);
+  walls(CLEAR, CLEAR, 25);  // facing down the cross corridor, with the stem still open on one side
+  runFor(800);              // for about 27 cm, further than the drive-in
+  walls(CLEAR, 25, 25);
+  runFor(3000);
+  CHECK(junctionCount == 1);
+  CHECK(timesEntered(STATE_TURNING) == 1);
+}
+
+// A corner in an 80 cm corridor: the walls are 35 cm to each side, too far for the robot to note which one it
+// is nearer, and the far wall is 66 cm ahead as the side opens. Returns with the robot stopped by that wall.
+void driveIntoAWideCorner(int& openSide) {
+  walls(CLEAR, 35, 35);
+  runFor(500);
+  openSide = CLEAR;
+  float start = drivenMm();
+  for (int i = 0; i < 600 && currentState == STATE_WALL_FOLLOWING; i++) {
+    step();
+    wallFront = 66 - (drivenMm() - start) / 10;
+  }
+  CHECK(currentState == STATE_BACKING_UP);
+  CHECK(runUntil(STATE_TURNING, 1000) >= 0);
+}
+
+void frontWallAtAWideRightCornerTurnsRight() {
+  bootIntoCorridor(CLEAR);
+  driveIntoAWideCorner(wallRight);
+  CHECK(pendingTurn == TURN_RIGHT);
+}
+
+void frontWallAtAWideLeftCornerTurnsLeft() {
+  bootIntoCorridor(CLEAR);
+  junctionStrategy = STRATEGY_ALTERNATING;  // passes openings on one side, so only the far wall stops it
+  wallRight = CLEAR;                         // one on the right, passed: the left wall is now the one it has noted
+  runFor(500);
+  CHECK(!followRightWall);
+  driveIntoAWideCorner(wallLeft);
+  CHECK(pendingTurn == TURN_LEFT);
+}
+
+// A right corner with the last left echo before the far wall stops the robot missed: for a loop or two both
+// sides read open, as they do at a T. The left-hand rule would then turn left, into the wall.
+void oneMissedEchoAtACornerIsNotATJunction() {
+  bootIntoCorridor(CLEAR);
+  runFor(500);
+  wallRight = CLEAR;
+  float start = drivenMm();
+  int missedLoops = 0;
+  for (int i = 0; i < 2000 && currentState == STATE_WALL_FOLLOWING; i++) {
+    wallFront = 48 - (drivenMm() - start) / 10;
+    float next = distFiltered[US_FRONT] + US_ALPHA * (wallFront - distFiltered[US_FRONT]);  // after this loop
+    bool lastTwoLoops = next + US_ALPHA * (wallFront - next) < FRONT_OBSTACLE_DIST;         // and after the one that follows
+    wallLeft = lastTwoLoops ? CLEAR : 25;
+    missedLoops += lastTwoLoops;
+    step();
+  }
+  CHECK(missedLoops <= 2);                 // the sides are read on alternate loops: one left echo at most
+  CHECK(dist[US_LEFT] > WALL_FAR_THRESH);  // and it is the reading the robot has as it stops
+  CHECK(runUntil(STATE_TURNING, 1000) >= 0);
+  CHECK(pendingTurn == TURN_RIGHT);
+}
+
+// Just after a junction turn the open side is the junction itself: the corridor the robot came along, or the
+// arm it did not take. A wall ahead that soon means the turn ended short, and the way on is further round.
+void openSideWhileLeavingAJunctionIsNotTurnedInto() {
+  bootIntoCorridor(CLEAR);
+  runFor(500);
+  wallLeft = CLEAR;  // an opening on the left, which the left-hand rule takes
+  CHECK(runUntil(STATE_TURNING, 2000) >= 0);
+  CHECK(pendingTurn == TURN_LEFT);
+  unsigned long turnedAt = millis();
+  CHECK(runUntil(STATE_WALL_FOLLOWING, 1000) >= 0);
+  walls(40, 40, CLEAR);  // the corridor it left is still open on the right
+  for (int i = 0; i < 100 && distFiltered[US_LEFT] > WALL_FAR_THRESH; i++) step();
+  wallFront = 10;
+  CHECK(runUntil(STATE_BACKING_UP, 1000) >= 0);
+  CHECK(millis() - turnedAt < JUNCTION_COOLDOWN_MS);
+  CHECK(distFiltered[US_LEFT] < WALL_FAR_THRESH && distFiltered[US_RIGHT] > WALL_FAR_THRESH);
+  CHECK(runUntil(STATE_TURNING, 1000) >= 0);
+  CHECK(pendingTurn == TURN_LEFT);
+}
+
+void shortGapOnBothSidesIsNotAJunction() {
+  bootIntoCorridor(CLEAR);
+  walls(80, 80, 80);
+  runFor(350);  // about 10 cm
+  walls(CLEAR, 25, 25);
+  runFor(3000);
+  CHECK(junctionCount == 0);
+  CHECK(timesEntered(STATE_TURNING) == 0);
+}
+
+// The only way out can be an opening on one side.
+void openingOnTheLeftIsTaken() {
+  bootIntoCorridor(CLEAR);
+  runFor(500);
+  wallLeft = CLEAR;
+  float start = drivenMm();
+  CHECK(runUntil(STATE_TURNING, 2000) >= 0);
+  CHECK(pendingTurn == TURN_LEFT);
+  CHECK(junctionCount == 1);
+  CHECK(timesEntered(STATE_BACKING_UP) == 0);
+  CHECK(drivenMm() - start >= 200 && drivenMm() - start <= 320);
+  walls(80, CLEAR, CLEAR);  // facing into the opening, with the corridor it came along on both sides
+  runFor(800);
+  walls(CLEAR, 25, 25);
+  runFor(3000);
+  CHECK(timesEntered(STATE_TURNING) == 1);
+  CHECK(currentState == STATE_WALL_FOLLOWING);
+}
+
+void rightHandRuleTakesOpeningsOnTheRight() {
+  bootIntoCorridor(CLEAR);
+  runFor(500);
+  junctionStrategy = STRATEGY_RIGHT_WALL;
+  wallLeft = CLEAR;
+  runFor(2000);
+  CHECK(junctionCount == 0);
+  wallLeft = 25;
+  runFor(500);
+  wallRight = CLEAR;
+  CHECK(runUntil(STATE_TURNING, 2000) >= 0);
+  CHECK(pendingTurn == TURN_RIGHT);
+}
+
+void onlyTheHandRulesTakeSideOpenings(JunctionStrategy strategy) {
+  bootIntoCorridor(CLEAR);
+  runFor(500);
+  junctionStrategy = strategy;
+  wallLeft = CLEAR;
+  runFor(2000);
+  walls(CLEAR, 25, 25);
+  runFor(500);
+  wallRight = CLEAR;
+  runFor(2000);
+  CHECK(junctionCount == 0);
+}
+void alternatingPassesSideOpenings() { onlyTheHandRulesTakeSideOpenings(STRATEGY_ALTERNATING); }
+void randomPassesSideOpenings() { onlyTheHandRulesTakeSideOpenings(STRATEGY_RANDOM); }
+
+void deadLeftSensorIsNotAnOpening() {  // it hears nothing from the start, as if the left were open for ever
+  boot();
+  for (bool& t : tape) t = false;
+  walls(CLEAR, CLEAR, 25);
+  CHECK(runUntil(STATE_WALL_FOLLOWING, 2000) >= 0);
+  runFor(5000);
+  CHECK(junctionCount == 0);
+  CHECK(timesEntered(STATE_TURNING) == 0);
+}
+
+void shortGapOnTheLeftIsNotAnOpening() {
+  bootIntoCorridor(CLEAR);
+  runFor(500);
+  wallLeft = CLEAR;
+  runFor(350);  // about 10 cm
+  wallLeft = 25;
+  runFor(3000);
+  CHECK(junctionCount == 0);
+}
+
+void halfTheLeftEchoesMissedIsNotAnOpening() {
+  bootIntoCorridor(CLEAR);
+  runFor(500);
+  for (int i = 0; i < 100; i++) {
+    wallLeft = (i % 4 < 2) ? CLEAR : 25;
+    step();
+  }
+  CHECK(junctionCount == 0);
+}
+
+void lineDriveDoesNotCountAsTheDriveIn() {  // the tape ends right at a junction
+  boot();
+  walls(CLEAR, CLEAR, CLEAR);
+  runFor(1500);
+  for (bool& t : tape) t = false;
+  walls(80, 25, 25);
+  CHECK(runUntil(STATE_MODE_SWITCH, 1000) >= 0);
+  walls(80, 80, 80);
+  CHECK(runUntil(STATE_WALL_FOLLOWING, 1000) >= 0);
+  float start = drivenMm();
+  CHECK(runUntil(STATE_TURNING, 2000) >= 0);
+  CHECK(drivenMm() - start >= 190);
+}
+
+void halfTheEchoesMissedIsNotAJunction() {  // the smoothed distances say open all along
+  bootIntoCorridor(80);
+  for (int i = 0; i < 100; i++) {
+    wallLeft = wallRight = (i % 4 < 2) ? CLEAR : 25;
+    step();
+  }
+  CHECK(junctionCount == 0);
+}
+
+void aTurnStartsTheDriveInAgain() {
+  bootIntoCorridor(CLEAR);
+  walls(80, 80, 80);
+  runFor(500);
+  jammed[0] = jammed[1] = true;  // so it backs up and turns before it is far enough in
+  CHECK(runUntil(STATE_TURNING, 1500) >= 0);
+  CHECK(junctionCount == 0);
+  jammed[0] = jammed[1] = false;
+  CHECK(runUntil(STATE_WALL_FOLLOWING, 1000) >= 0);
+  float start = drivenMm();
+  CHECK(runUntil(STATE_TURNING, 2000) >= 0);
+  CHECK(drivenMm() - start >= 190);
+}
+
+void exitIsFoundWithoutTurning(int extraLoops) {  // left and right are read on alternate loops
+  bootIntoCorridor(CLEAR);
+  for (int i = 0; i < extraLoops; i++) step();
+  walls(CLEAR, CLEAR, CLEAR);
+  CHECK(runUntil(STATE_EXIT_FOUND, 4000) >= 0);
+  CHECK(timesEntered(STATE_TURNING) == 0);
+  CHECK(pwm[0] == 0 && pwm[1] == 0);
+}
+void exitIsFoundReadingLeftFirst() { exitIsFoundWithoutTurning(0); }
+void exitIsFoundReadingRightFirst() { exitIsFoundWithoutTurning(1); }
+
+void exitIsFoundWithThingsBesideIt() {  // tables or people 150 cm away: the filter passes 100 cm slowly
+  bootIntoCorridor(CLEAR);
+  walls(CLEAR, 150, 150);
+  CHECK(runUntil(STATE_EXIT_FOUND, 4000) >= 0);
+  CHECK(timesEntered(STATE_TURNING) == 0);
+}
+
+void oneShortFrontReadingAtTheExitIsIgnored() {
+  bootIntoCorridor(CLEAR);
+  walls(CLEAR, 150, 150);
+  while (distFiltered[US_LEFT] <= WALL_FAR_THRESH || distFiltered[US_RIGHT] <= WALL_FAR_THRESH) step();
+  wallFront = 90;
+  step();
+  wallFront = CLEAR;
+  CHECK(runUntil(STATE_EXIT_FOUND, 4000) >= 0);
+  CHECK(timesEntered(STATE_TURNING) == 0);
+}
+
+void oneShortFrontReadingFurtherOutIsIgnored() {  // by now it has driven far enough in for a junction turn
+  bootIntoCorridor(CLEAR);
+  walls(CLEAR, CLEAR, CLEAR);
+  runFor(1200);
+  wallFront = 30;
+  step();
+  wallFront = CLEAR;
+  CHECK(runUntil(STATE_EXIT_FOUND, 4000) >= 0);
+  CHECK(timesEntered(STATE_TURNING) == 0);
+}
+
+// Nothing within 100 cm on any side looks like the exit. What tells them apart is that a crossing ends.
+void longCrossingIsAJunctionNotTheExit() {
+  bootIntoCorridor(CLEAR);
+  walls(CLEAR, CLEAR, CLEAR);
+  runFor(1500);  // about 50 cm, across a 60 cm corridor
+  CHECK(currentState == STATE_WALL_FOLLOWING);
+  walls(CLEAR, 25, 25);  // the far side
+  CHECK(runUntil(STATE_TURNING, 1000) >= 0);
+  CHECK(pendingTurn == TURN_LEFT);
+  runFor(3000);
+  CHECK(junctionCount == 1);
+  CHECK(currentState == STATE_WALL_FOLLOWING);
+}
+
+void longCrossingDrivenAtAnAngleIsAJunction() {  // one side's wall comes back well before the other's
+  bootIntoCorridor(CLEAR);
+  walls(CLEAR, CLEAR, CLEAR);
+  runFor(1200);
+  walls(CLEAR, 35, CLEAR);
+  CHECK(runUntil(STATE_TURNING, 1000) >= 0);
+  CHECK(junctionCount == 1);
+}
+
+void oneShortSideReadingAtTheExitIsIgnored() {
+  bootIntoCorridor(CLEAR);
+  walls(CLEAR, CLEAR, CLEAR);
+  runFor(1200);
+  wallLeft = 30;
+  step(); step();
+  wallLeft = CLEAR;
+  CHECK(runUntil(STATE_EXIT_FOUND, 1500) >= 0);  // about 1000 ms left: what it drove before still counts
+  CHECK(timesEntered(STATE_TURNING) == 0);
+}
+
+void drivingOutOfALongCrossingIsNotASecondOne() {
+  bootIntoCorridor(CLEAR);
+  walls(CLEAR, 80, 80);
+  CHECK(runUntil(STATE_TURNING, 1000) >= 0);
+  walls(CLEAR, CLEAR, CLEAR);
+  CHECK(runUntil(STATE_WALL_FOLLOWING, 1000) >= 0);
+  runFor(700);
+  walls(CLEAR, 25, 25);  // now in the arm it turned into
+  runFor(3000);          // well past the cooldown
+  CHECK(junctionCount == 1);
+  CHECK(timesEntered(STATE_TURNING) == 1);
+}
+
+void exitIsFoundWithAWallFurtherAhead() {  // 130 cm past the exit: more than EXIT_THRESHOLD, less than that plus the drive
+  bootIntoCorridor(CLEAR);
+  walls(130, CLEAR, CLEAR);
+  int32_t start = odomTicks[0];
+  for (int i = 0; i < 400 && currentState == STATE_WALL_FOLLOWING; i++) {
+    step();
+    wallFront = 130 - (odomTicks[0] - start) * MM_PER_TICK / 10;
+  }
+  CHECK(currentState == STATE_EXIT_FOUND);
+  CHECK(wallFront > FRONT_OBSTACLE_DIST);
+  CHECK(timesEntered(STATE_TURNING) == 0);
+}
+
+void oldReadingsAfterATurnAreNotTheExit() {
+  bootIntoCorridor(49);
+  walls(49, CLEAR, CLEAR);
+  CHECK(runUntil(STATE_TURNING, 1000) >= 0);
+  walls(CLEAR, CLEAR, CLEAR);  // facing the walls at an angle, the sensors hear nothing
+  CHECK(runUntil(STATE_WALL_FOLLOWING, 1000) >= 0);
+  walls(CLEAR, CLEAR, 49);  // the T's far wall is on the right, but the smoothed reading still says open
+  runFor(1000);
+  CHECK(currentState != STATE_EXIT_FOUND);
+}
+
+void drivingBeforeATurnDoesNotCountTowardsTheExit() {
+  bootIntoCorridor(CLEAR);
+  walls(CLEAR, CLEAR, CLEAR);
+  runFor(1500);
+  jammed[0] = true;  // so it backs up and turns, still hearing nothing on any side
+  CHECK(runUntil(STATE_TURNING, 1500) >= 0);
+  jammed[0] = false;
+  CHECK(runUntil(STATE_WALL_FOLLOWING, 1000) >= 0);
+  runFor(1200);
+  CHECK(currentState == STATE_WALL_FOLLOWING);
+}
+
+void wallEdgesFlickeringAtTheExitAreNotAJunction() {
+  bootIntoCorridor(CLEAR);
+  walls(CLEAR, CLEAR, CLEAR);
+  step(); step();
+  walls(CLEAR, CLEAR, 25);  // hears the end of the right wall twice more
+  step(); step(); step(); step();
+  walls(CLEAR, CLEAR, CLEAR);
+  CHECK(runUntil(STATE_EXIT_FOUND, 4000) >= 0);
+  CHECK(timesEntered(STATE_TURNING) == 0);
+}
+
+void missedEchoesInACorridorAreNotACrossing() {
+  bootIntoCorridor(CLEAR);
+  for (int i = 0; i < 5; i++) {
+    walls(CLEAR, CLEAR, CLEAR);
+    step(); step();  // one missed echo on each side
+    walls(CLEAR, 25, 25);
+    runFor(1500);
+  }
+  CHECK(currentState == STATE_WALL_FOLLOWING);
+  CHECK(junctionCount == 0);
+}
+
+void deadEndTurnsAround() {
+  bootIntoCorridor(10);
+  CHECK(runUntil(STATE_BACKING_UP, 1000) >= 0);
+  CHECK(runUntil(STATE_TURNING, 1000) >= 0);
+  long ms = runUntil(STATE_WALL_FOLLOWING, 2000);
+  CHECK(ms >= TURN_180_DURATION && ms < TURN_180_DURATION + 100);
+}
+
+void stalledWheelInATurnIsCaught() {
+  bootIntoCorridor(10);
+  CHECK(runUntil(STATE_TURNING, 2000) >= 0);
+  jammed[0] = true;
+  long ms = runUntil(STATE_BACKING_UP, TURN_180_DURATION);
+  CHECK(ms > 200 && ms < 500);
+}
+
+// IR calibration: which reading means tape?
+void calibratesFrom(bool a, bool b, bool c, bool d, bool readsHigh) {
+  tape[0] = a; tape[1] = b; tape[2] = c; tape[3] = d;
+  tapeReadsHigh = readsHigh;
+  boot();
+  CHECK(irCalibrated);
+  CHECK(irHighOnLine == readsHigh);
+}
+void tapeUnderOneMiddleSensorHigh() { calibratesFrom(0, 1, 0, 0, true); }
+void tapeUnderOneMiddleSensorLow()  { calibratesFrom(0, 0, 1, 0, false); }
+void tapeUnderBothMiddleSensorsHigh() { calibratesFrom(0, 1, 1, 0, true); }
+void tapeUnderBothMiddleSensorsLow()  { calibratesFrom(0, 1, 1, 0, false); }
+void tapeUnderAllSensorsHigh() { calibratesFrom(1, 1, 1, 1, true); }
+void tapeUnderAllSensorsLow()  { calibratesFrom(1, 1, 1, 1, false); }
+
+// --- Steering between the walls ---
+
+struct Steering { int mostLeft = 0, mostRight = 0; };  // the largest PWM difference each way
+
+Steering steeringOver(unsigned long ms) {
+  Steering seen;
+  unsigned long until = clockUs + ms * 1000;
+  while (clockUs < until) {
+    step();
+    seen.mostRight = std::max(seen.mostRight, pwm[0] - pwm[1]);
+    seen.mostLeft = std::max(seen.mostLeft, pwm[1] - pwm[0]);
+  }
+  return seen;
+}
+
+Steering steeringBetween(int left, int right) {  // once the smoothed readings have settled
+  bootIntoCorridor(CLEAR);
+  walls(CLEAR, left, right);
+  runFor(1500);
+  return steeringOver(500);
+}
+
+void nearTheLeftWallSteersRight() {  // a 40 cm corridor: 25 cm from the right wall is not the middle
+  Steering s = steeringBetween(3, 26);
+  CHECK(s.mostRight > 50 && s.mostLeft == 0);
+}
+
+void nearTheRightWallSteersLeft() {
+  Steering s = steeringBetween(26, 3);
+  CHECK(s.mostLeft > 50 && s.mostRight == 0);
+}
+
+void middleOfANarrowCorridorDrivesStraight() {
+  Steering s = steeringBetween(14, 14);
+  CHECK(s.mostLeft < 5 && s.mostRight < 5);
+}
+
+void middleOfAWideCorridorDrivesStraight() {
+  Steering s = steeringBetween(29, 29);
+  CHECK(s.mostLeft < 5 && s.mostRight < 5);
+}
+
+void keepsItsDistanceWhenOneWallEnds() {
+  steeringBetween(14, 14);
+  wallRight = CLEAR;
+  Steering s = steeringOver(1000);
+  CHECK(currentState == STATE_WALL_FOLLOWING);
+  CHECK(s.mostLeft < 5 && s.mostRight < 5);
+}
+
+void wallBehindAnOpeningIsNotFollowed() {  // 60 cm away, so the smoothed reading takes a while to pass WALL_FAR_THRESH
+  steeringBetween(14, 14);
+  wallRight = 60;
+  Steering s = steeringOver(1000);
+  CHECK(s.mostLeft < 5 && s.mostRight < 5);
+}
+
+void driftingFromTheOnlyWallIsCorrected() {  // on the left; the middle was 14 cm away
+  steeringBetween(14, 14);
+  walls(CLEAR, 9, CLEAR);
+  runFor(1000);
+  Steering s = steeringOver(500);
+  CHECK(s.mostRight > 50 && s.mostLeft == 0);
+  wallLeft = 19;
+  runFor(1000);
+  s = steeringOver(500);
+  CHECK(s.mostLeft > 50 && s.mostRight == 0);
+}
+
+void deadRightSensorFollowsTheLeftWall() {  // never saw both walls, so it aims for WALL_SETPOINT
+  boot();
+  for (bool& t : tape) t = false;
+  walls(CLEAR, (int)WALL_SETPOINT, CLEAR);
+  runUntil(STATE_WALL_FOLLOWING, 2000);
+  runFor(1500);
+  Steering s = steeringOver(500);
+  CHECK(currentState == STATE_WALL_FOLLOWING);
+  CHECK(s.mostLeft < 5 && s.mostRight < 5);
+}
+
+// Each test gets its own process, because the sketch keeps state in function statics.
+#define TEST(f) {#f, f}
+const struct { const char* name; void (*run)(); } tests[] = {
+  TEST(openLineMazeIsNotStuck), TEST(lineBesideOneSteadyWallIsNotStuck), TEST(lostLineWithJammedWheelsIsStuck),
+  TEST(wheelsSlippingAgainstAWallIsStuck), TEST(stalledWheelOnTheLineIsCaughtFast),
+  TEST(longCorridorIsDrivenStraight), TEST(jammedInACorridorIsStuck), TEST(oneJammedSideInACorridorIsStuck),
+  TEST(nearTheLeftWallSteersRight), TEST(nearTheRightWallSteersLeft), TEST(middleOfANarrowCorridorDrivesStraight),
+  TEST(middleOfAWideCorridorDrivesStraight), TEST(keepsItsDistanceWhenOneWallEnds),
+  TEST(wallBehindAnOpeningIsNotFollowed), TEST(driftingFromTheOnlyWallIsCorrected), TEST(deadRightSensorFollowsTheLeftWall),
+  TEST(openingOnTheRightIsPassed), TEST(openingOnTheLeftIsTaken),
+  TEST(rightHandRuleTakesOpeningsOnTheRight), TEST(alternatingPassesSideOpenings), TEST(randomPassesSideOpenings),
+  TEST(deadLeftSensorIsNotAnOpening), TEST(shortGapOnTheLeftIsNotAnOpening), TEST(halfTheLeftEchoesMissedIsNotAnOpening),
+  TEST(tJunctionTurnsOnce), TEST(junctionIsEnteredBeforeTurning), TEST(tightTJunctionTurnsWithoutBackingUp),
+  TEST(frontWallInATightTTurnsLeft), TEST(tightTIsLeftWithoutASecondTurn),
+  TEST(frontWallAtAWideRightCornerTurnsRight), TEST(frontWallAtAWideLeftCornerTurnsLeft),
+  TEST(oneMissedEchoAtACornerIsNotATJunction), TEST(openSideWhileLeavingAJunctionIsNotTurnedInto),
+  TEST(shortGapOnBothSidesIsNotAJunction), TEST(halfTheEchoesMissedIsNotAJunction), TEST(lineDriveDoesNotCountAsTheDriveIn),
+  TEST(aTurnStartsTheDriveInAgain),
+  TEST(oneShortFrontReadingFurtherOutIsIgnored), TEST(fourWayTurnsOnceAndDrivesOut),
+  TEST(exitIsFoundReadingLeftFirst), TEST(exitIsFoundReadingRightFirst),
+  TEST(exitIsFoundWithThingsBesideIt), TEST(oneShortFrontReadingAtTheExitIsIgnored),
+  TEST(longCrossingIsAJunctionNotTheExit), TEST(longCrossingDrivenAtAnAngleIsAJunction),
+  TEST(oneShortSideReadingAtTheExitIsIgnored), TEST(drivingOutOfALongCrossingIsNotASecondOne),
+  TEST(exitIsFoundWithAWallFurtherAhead), TEST(oldReadingsAfterATurnAreNotTheExit),
+  TEST(drivingBeforeATurnDoesNotCountTowardsTheExit), TEST(missedEchoesInACorridorAreNotACrossing),
+  TEST(wallEdgesFlickeringAtTheExitAreNotAJunction),
+  TEST(deadEndTurnsAround), TEST(stalledWheelInATurnIsCaught),
+  TEST(tapeUnderOneMiddleSensorHigh), TEST(tapeUnderOneMiddleSensorLow),
+  TEST(tapeUnderBothMiddleSensorsHigh), TEST(tapeUnderBothMiddleSensorsLow),
+  TEST(tapeUnderAllSensorsHigh), TEST(tapeUnderAllSensorsLow),
+};
+
+int main() {
+  int failed = 0, total = 0;
+  for (const auto& t : tests) {
+    fflush(stdout);
+    pid_t child = fork();
+    if (child == 0) {
+      alarm(20);  // a hung test fails instead of blocking the run
+      t.run();
+      fflush(stdout);
+      _exit(failures != 0);
+    }
+    int status = 1;
+    waitpid(child, &status, 0);
+    printf("%s  %s\n", status == 0 ? "PASS" : "FAIL", t.name);
+    failed += status != 0;
+    total++;
+  }
+  printf("%d of %d passed\n", total - failed, total);
+  return failed != 0;
+}

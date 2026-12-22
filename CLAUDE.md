@@ -12,7 +12,8 @@ Arduino UNO R4 WiFi-based maze-solving robot for UCF Mechatronics course. Solves
 - **Board:** Arduino UNO R4 WiFi (`arduino:renesas_uno` core; status LEDs are drawn on its built-in LED matrix via `Arduino_LED_Matrix`)
 - **Library dependency:** NewPing (install via Arduino Library Manager)
 - **Serial monitor:** 115200 baud for debug output
-- **No unit tests** — behavior is verified via serial debug output and physical testing
+- **Tests:** `test/run.sh` builds the real sketch for your computer (needs only a C++ compiler) and checks its decisions against scripted sensor readings: stuck check, junctions, exit, dead end, IR calibration. It has no physics
+- **Simulator:** `sim/run.py` drives the real sketch around virtual mazes (`sim/mazes/*.txt`), prints pass or fail per scenario and writes `sim/out/replay.html`. It exits with 1 if any scenario fails, and many do. The causes are mixed: firmware logic (no search for a lost line, a rare false exit while scraping along a wall at an angle), constants that do not suit that maze (`KP_LINE` on 20 cm bends), timed turns that end short or long (40 cm corridors leave little room for that) and results that depend on a guessed setting. Vary the settings before blaming the sketch. Robot shape comes from the CAD; speed, motor lag, turn rate and sensor noise are guesses (settings block in `sim/sim.cpp`), so PID gains and turn timing are still verified via serial debug output and physical testing. Don't tune the simulator to make a scenario pass
 - **CI:** `.github/workflows/build.yml` compiles the sketch for `arduino:renesas_uno:unor4wifi` on every PR and reports flash/SRAM usage. Reproduce locally with:
   ```
   arduino-cli compile --fqbn arduino:renesas_uno:unor4wifi --warnings all MazeRobot

@@ -1,0 +1,17 @@
+# The arms are short, so no sensor sees more than 100 cm at the crossing.
+cell 60
+start 2.5,-1.5 90
+tape 0  2.5,-1.8  2.5,0.6
+exit 1.5,5
+walls
+   +  +
+   |  |
+   +  +--+
+   |  |  |
+   +  +  +--+
+   |        |
+   +--+  +--+
+      |  |
+      +  +
+      |  |
+      +  +

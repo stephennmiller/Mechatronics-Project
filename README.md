@@ -12,7 +12,7 @@ This project implements a maze-solving robot using an Arduino UNO R4 WiFi. The r
 - **PID control** — separate, isolated controllers for each mode with two-layer anti-windup
 - **Non-blocking state machine** — no `delay()` calls during navigation; sensors read continuously even during turns
 - **Dynamic wall switching** — debounced left/right wall selection based on sensor readings
-- **Junction handling** — T-junction and four-way detection with consistent left-turn heuristic
+- **Junction handling** — T-junction, four-way and side-opening detection, solved with the left-hand rule
 - **IR auto-calibration** — per-sensor thresholds and polarity detected at startup; falls back to hardcoded defaults on failure
 - **Calibration-friendly** — all tunable constants in a single config section at the top of the file
 - **Togglable debug output** — `#define DEBUG` compiles serial output in or out
@@ -156,14 +156,30 @@ Two one-time setup steps, both required:
 
 Until the secret exists the job logs a warning and skips rather than failing the PR. `Build` needs no setup and runs immediately.
 
+## Simulator
+
+`sim/run.py` drives the real, unmodified `MazeRobot.ino` around virtual mazes on your computer. It needs Python 3 and a C++ compiler (macOS: `xcode-select --install`).
+
+```bash
+sim/run.py
+```
+
+It prints a pass or fail for each scenario and writes `sim/out/replay.html`; open that in a browser to watch the runs. To try your own maze, copy `sim/mazes/full.txt` (its comments explain the format) and pass the file. Corridor width and other settings can be changed on the same line:
+
+```bash
+sim/run.py my_maze.txt cell=45 speed=300
+```
+
+The robot's shape and sensor positions come from the CAD model. Its speed, motor response, turn rate and sensor noise are estimates, so trust the simulator to find mistakes in the logic, not to choose PID gains or `TURN_90_DURATION`. To bring it closer to the real robot, measure these and change them in the settings block at the top of `sim/sim.cpp`: speed at PWM 150 (`speed`), the lowest PWM that moves it (`startPwm`) and the angle turned in `TURN_90_DURATION` (a smaller `track` turns further).
+
 ## Calibration
 
 ### IR Auto-Calibration (at startup)
 
 IR thresholds and polarity are automatically calibrated each time the robot powers on. The 4-second calibration window has two phases:
 
-1. **Phase 1 (0–1 s):** Hold the robot still with all IR sensors over the line. The LINE LED blinks fast.
-2. **Phase 2 (1–4 s):** Sweep the robot so the sensors move off the line onto the bare surface. The LINE LED stays solid.
+1. **Phase 1 (0–1 s):** Hold the robot still, centered on the line, so the tape is under one or both middle IR sensors. The LINE LED blinks fast.
+2. **Phase 2 (1–4 s):** Sweep the robot left and right so that **all four** sensors cross the tape, and finish back on the line: it drives off as soon as calibration ends. The LINE LED stays solid.
 
 After calibration, per-sensor thresholds and polarity are printed to the serial monitor. If the calibration fails (e.g., the robot wasn't moved), the ERROR LED blinks 3 times and hardcoded defaults (`IR_DEFAULT_*` in Section 3) are used.
 
@@ -178,13 +194,16 @@ Tune these values in **Section 3** of `MazeRobot.ino`:
 | `BATT_VREF` | Trim once so the `BATT` reading in the serial monitor matches a meter on the pack. |
 | `TRIM_*` | If the robot drifts, adjust per-motor offsets (+/- 30). |
 | `TURN_90_DURATION` | Run a turn test and adjust until the robot turns exactly 90 degrees. |
+| `JUNCTION_ENTRY_MM` | How far to drive into a junction before turning (200, for 50-60 cm corridors; try 300 for 70-80 cm). Raise it if the tail clips the corridor walls, lower it if the nose hits the far wall. Calibrate `TURN_90_DURATION` first. |
+| `JUNCTION_MIN_MM` | How far both sides must stay open before a wall ahead counts as a T-junction (100). Lower it if the robot takes the wrong turn at a T in corridors narrower than 45 cm. |
+| `EXIT_CONFIRM_MM` | How far to drive in the open before calling it the exit (700). Keep it longer than your corridors are wide. |
 | `KP/KI/KD_LINE/WALL` | Start with Kp only, increase until oscillation, back off 20%, then add Kd and Ki. |
 
 ## Usage
 
 - Place the robot at the start of a line maze.
 - It follows the line until transitioning to a wall maze (detected when IR confidence drops and walls appear).
-- The robot navigates walls, handles junctions, and stops with a victory blink at the exit (open space on all three sensors).
+- The robot navigates walls, handles junctions, and stops with a victory blink at the exit. To be sure it is out and not in a crossing, it first drives about 70 cm with open space on all three sensors, so keep 1.3 m clear ahead of the exit and 1 m to each side of the opening. With a wall, table or person closer than that it sees a junction, turns, and may drive back into the maze.
 - Open the Serial Monitor at **115200 baud** to see debug output (when `DEBUG` is defined).
 
 ## Code Structure

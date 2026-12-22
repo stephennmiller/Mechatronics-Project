@@ -1,8 +1,8 @@
 name: Build
 
 # Compiles the sketch for the Arduino UNO R4 WiFi on every PR and every push to
-# main. This is the only mechanical check the project has -- there are no unit
-# tests, since the code is a single sketch that talks directly to hardware.
+# main. It does not run test/run.sh, which checks the sketch's decisions on a
+# computer against scripted sensor readings.
 
 on:
   push:

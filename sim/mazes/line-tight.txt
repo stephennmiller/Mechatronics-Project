@@ -1,0 +1,5 @@
+# Bends with a 20 cm radius.
+cell 100
+start 0,0 0
+tape 20  -0.2,0  1,0  1,0.8  2,0.8
+goal 1.9,0.8
