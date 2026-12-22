@@ -182,6 +182,8 @@ def scenarios():
         for name, maze in [("Corridor to the exit", "corridor"), ("Left corner", "corner-left"),
                            ("Right corner", "corner-right"), ("T-junction", "t-junction"), ("Four-way", "four-way"),
                            ("Dead end and back", "dead-end"), ("Way out is a side opening", "side-opening"),
+                           ("Side opening on the right", "side-opening-right"),
+                           ("Side opening is a dead end", "side-dead-end"),
                            ("Four-way with long arms", "big-crossing"), ("Full run: line, then maze", "full")]:
             add(f"Wall maze, {cell} cm corridors", name, maze, cell)
     add("Faults", "3 in 100 ultrasonic echoes missed", "corridor", variants=False, sonarDrop=.03)

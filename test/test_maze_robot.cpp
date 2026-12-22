@@ -175,7 +175,7 @@ void oneJammedSideInACorridorIsStuck() {
   CHECK(ms > 2500 && ms < 3500);
 }
 
-void openingOnOneSideIsNotAJunction() {
+void openingOnTheRightIsPassed() {  // left-hand rule: straight on comes before right
   bootIntoCorridor(CLEAR);
   wallRight = CLEAR;
   runFor(1000);
@@ -245,6 +245,84 @@ void shortGapOnBothSidesIsNotAJunction() {
   runFor(3000);
   CHECK(junctionCount == 0);
   CHECK(timesEntered(STATE_TURNING) == 0);
+}
+
+// The only way out can be an opening on one side.
+void openingOnTheLeftIsTaken() {
+  bootIntoCorridor(CLEAR);
+  runFor(500);
+  wallLeft = CLEAR;
+  float start = drivenMm();
+  CHECK(runUntil(STATE_TURNING, 2000) >= 0);
+  CHECK(pendingTurn == TURN_LEFT);
+  CHECK(junctionCount == 1);
+  CHECK(timesEntered(STATE_BACKING_UP) == 0);
+  CHECK(drivenMm() - start >= 200 && drivenMm() - start <= 320);
+  walls(80, CLEAR, CLEAR);  // facing into the opening, with the corridor it came along on both sides
+  runFor(800);
+  walls(CLEAR, 25, 25);
+  runFor(3000);
+  CHECK(timesEntered(STATE_TURNING) == 1);
+  CHECK(currentState == STATE_WALL_FOLLOWING);
+}
+
+void rightHandRuleTakesOpeningsOnTheRight() {
+  bootIntoCorridor(CLEAR);
+  runFor(500);
+  junctionStrategy = STRATEGY_RIGHT_WALL;
+  wallLeft = CLEAR;
+  runFor(2000);
+  CHECK(junctionCount == 0);
+  wallLeft = 25;
+  runFor(500);
+  wallRight = CLEAR;
+  CHECK(runUntil(STATE_TURNING, 2000) >= 0);
+  CHECK(pendingTurn == TURN_RIGHT);
+}
+
+void onlyTheHandRulesTakeSideOpenings(JunctionStrategy strategy) {
+  bootIntoCorridor(CLEAR);
+  runFor(500);
+  junctionStrategy = strategy;
+  wallLeft = CLEAR;
+  runFor(2000);
+  walls(CLEAR, 25, 25);
+  runFor(500);
+  wallRight = CLEAR;
+  runFor(2000);
+  CHECK(junctionCount == 0);
+}
+void alternatingPassesSideOpenings() { onlyTheHandRulesTakeSideOpenings(STRATEGY_ALTERNATING); }
+void randomPassesSideOpenings() { onlyTheHandRulesTakeSideOpenings(STRATEGY_RANDOM); }
+
+void deadLeftSensorIsNotAnOpening() {  // it hears nothing from the start, as if the left were open for ever
+  boot();
+  for (bool& t : tape) t = false;
+  walls(CLEAR, CLEAR, 25);
+  CHECK(runUntil(STATE_WALL_FOLLOWING, 2000) >= 0);
+  runFor(5000);
+  CHECK(junctionCount == 0);
+  CHECK(timesEntered(STATE_TURNING) == 0);
+}
+
+void shortGapOnTheLeftIsNotAnOpening() {
+  bootIntoCorridor(CLEAR);
+  runFor(500);
+  wallLeft = CLEAR;
+  runFor(350);  // about 10 cm
+  wallLeft = 25;
+  runFor(3000);
+  CHECK(junctionCount == 0);
+}
+
+void halfTheLeftEchoesMissedIsNotAnOpening() {
+  bootIntoCorridor(CLEAR);
+  runFor(500);
+  for (int i = 0; i < 100; i++) {
+    wallLeft = (i % 4 < 2) ? CLEAR : 25;
+    step();
+  }
+  CHECK(junctionCount == 0);
 }
 
 void lineDriveDoesNotCountAsTheDriveIn() {  // the tape ends right at a junction
@@ -467,7 +545,9 @@ const struct { const char* name; void (*run)(); } tests[] = {
   TEST(openLineMazeIsNotStuck), TEST(lineBesideOneSteadyWallIsNotStuck), TEST(lostLineWithJammedWheelsIsStuck),
   TEST(wheelsSlippingAgainstAWallIsStuck), TEST(stalledWheelOnTheLineIsCaughtFast),
   TEST(longCorridorIsDrivenStraight), TEST(jammedInACorridorIsStuck), TEST(oneJammedSideInACorridorIsStuck),
-  TEST(openingOnOneSideIsNotAJunction),
+  TEST(openingOnTheRightIsPassed), TEST(openingOnTheLeftIsTaken),
+  TEST(rightHandRuleTakesOpeningsOnTheRight), TEST(alternatingPassesSideOpenings), TEST(randomPassesSideOpenings),
+  TEST(deadLeftSensorIsNotAnOpening), TEST(shortGapOnTheLeftIsNotAnOpening), TEST(halfTheLeftEchoesMissedIsNotAnOpening),
   TEST(tJunctionTurnsOnce), TEST(junctionIsEnteredBeforeTurning), TEST(tightTJunctionTurnsWithoutBackingUp),
   TEST(shortGapOnBothSidesIsNotAJunction), TEST(halfTheEchoesMissedIsNotAJunction), TEST(lineDriveDoesNotCountAsTheDriveIn),
   TEST(aTurnStartsTheDriveInAgain),

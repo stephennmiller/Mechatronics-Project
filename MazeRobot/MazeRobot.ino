@@ -245,7 +245,7 @@ enum USIndex : uint8_t { US_FRONT = 0, US_LEFT = 1, US_RIGHT = 2, NUM_US_SENSORS
                                   // longer than a corridor is wide. Needs 1.3 m clear ahead of the exit, 1 m each side
 #define CROSSING_MIN_MM     200   // An open stretch shorter than this is missed echoes, not a crossing
 #define JUNCTION_ENTRY_MM   200   // Drive this far into a junction before turning, so it turns near the middle (suits
-                                  // 50-60 cm corridors). Raise it if the tail clips the corridor, lower it if the nose hits the far wall
+                                  // 50-60 cm corridors, try 300 for 70-80 cm). Raise it if the tail clips the corridor, lower it if the nose hits the far wall
 #define DEBOUNCE_COUNT        3   // Consecutive loops before a wall switch, or before an open stretch has ended
 #define WALL_TRANSITION_DEBOUNCE 5 // Consecutive readings before line->wall switch
 
@@ -655,13 +655,13 @@ enum RobotState : uint8_t {
 enum TurnDir : uint8_t { TURN_LEFT, TURN_RIGHT };
 
 // Junction-handling strategy for wall maze navigation.
-// Controls which direction the robot turns at T-junctions and four-way
-// intersections. See Section 6 for the active strategy selection.
+// Controls which direction the robot turns at T-junctions, four-way
+// intersections and openings on one side. See Section 6 for the active strategy selection.
 enum JunctionStrategy : uint8_t {
-  STRATEGY_LEFT_WALL,    // Always turn left (left-wall following)
-  STRATEGY_RIGHT_WALL,   // Always turn right (right-wall following)
-  STRATEGY_ALTERNATING,  // Alternate left/right at each junction
-  STRATEGY_RANDOM        // Random turn direction (seeded from floating pin)
+  STRATEGY_LEFT_WALL,    // Always turn left (left-wall following), also where only the left side opens
+  STRATEGY_RIGHT_WALL,   // Always turn right (right-wall following), also where only the right side opens
+  STRATEGY_ALTERNATING,  // Alternate left/right at each junction. Passes openings on one side
+  STRATEGY_RANDOM        // Random turn direction (seeded from floating pin). Passes openings on one side
 };
 
 // =====================================================
@@ -753,7 +753,7 @@ RobotState returnState;     // State to resume after turn completes
 unsigned long pendingTurnDuration = TURN_90_DURATION;  // Duration for the next turn
 
 // --- Junction Strategy ---
-// Controls turn direction at T-junctions and four-way intersections.
+// Controls turn direction at T-junctions, four-ways and side openings.
 // Change junctionStrategy to experiment with different solving algorithms.
 // See JunctionStrategy enum in Section 5 for options.
 JunctionStrategy junctionStrategy = STRATEGY_LEFT_WALL;
@@ -820,8 +820,8 @@ void driveBrake() {
 }
 
 // getJunctionTurn: Decide which direction to turn at a junction based on
-// the active junctionStrategy. Called from followWall() when a T-junction
-// or four-way intersection is detected.
+// the active junctionStrategy. Called from followWall() at a T-junction, a
+// four-way, or an opening on the side that a left- or right-hand rule turns to.
 TurnDir getJunctionTurn() {
   junctionCount++;
   TurnDir dir;
@@ -1228,7 +1228,7 @@ void followLine() {
 // which wall to follow based on sensor readings.
 //
 // ALGORITHM FLOW (each call):
-//   1. Check for junctions (T-junction, four-way) -> turn if found
+//   1. Check for junctions (T, four-way, side opening) -> turn if found
 //   2. Check for front obstacle -> back up and turn if found
 //   3. Evaluate whether to switch which wall we're following
 //   4. Adjust speed for tight corridors
@@ -1255,8 +1255,9 @@ void followWall() {
   // --- Step 1: Junction detection ---
   // A junction is open (no wall within WALL_FAR_THRESH cm) on BOTH sides:
   // a T if there is a wall ahead, a four-way if not. Both get the same turn.
-  // Walls on both sides are a corridor. One open side is not a junction: Step 3
-  // follows the remaining wall, straight past the opening.
+  // Walls on both sides are a corridor. With one side open, the left-hand rule
+  // turns left if that is the open side, and the right-hand rule turns right.
+  // Otherwise Step 3 follows the remaining wall, straight past the opening.
   // The side sensors see the opening while the robot is still in the corridor, so
   // it drives JUNCTION_ENTRY_MM further in first. With every side beyond
   // EXIT_THRESHOLD it may be the exit: then it drives on until isExitFound() has
@@ -1283,8 +1284,14 @@ void followWall() {
   // The raw readings must agree: one missed echo on each side is enough to lift
   // both filtered distances past WALL_FAR_THRESH for several loops.
   bool rawSidesOpen = (dist[US_LEFT] > WALL_FAR_THRESH && dist[US_RIGHT] > WALL_FAR_THRESH);
+  bool handRule = (junctionStrategy == STRATEGY_LEFT_WALL || junctionStrategy == STRATEGY_RIGHT_WALL);
+  int hand = (junctionStrategy == STRATEGY_RIGHT_WALL) ? US_RIGHT : US_LEFT;
+  static bool handWallSeen = false;  // Until it has seen a wall, that sensor may just be dead or unplugged
+  if (dist[hand] < WALL_FAR_THRESH) handWallSeen = true;
+  bool handOpen = (handRule && handWallSeen && dist[hand] > WALL_FAR_THRESH && distFiltered[hand] > WALL_FAR_THRESH);
+  bool inJunction = (bothSidesOpen && rawSidesOpen) || handOpen;
   int32_t ticks = odomTicks[0] + odomTicks[1];
-  if (!bothSidesOpen || !rawSidesOpen || leavingJunction) junctionTicks = ticks;  // Not in a junction, or not yet
+  if (!inJunction || leavingJunction) junctionTicks = ticks;  // Not in a junction, or not yet
   if (!maybeExit && (ticks - junctionTicks) * 0.5f * MM_PER_TICK >= JUNCTION_ENTRY_MM) {
     timerStart(&junctionCooldown, JUNCTION_COOLDOWN_MS);
     startTurn(getJunctionTurn(), STATE_WALL_FOLLOWING);

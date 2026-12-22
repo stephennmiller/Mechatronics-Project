@@ -1,0 +1,18 @@
+# The only way out is a side opening on the right. The left-hand rule goes straight on first,
+# turns round in the dead end, and then has the opening on its left.
+cell 60
+start 2.5,-1.5 90
+tape 0  2.5,-1.8  2.5,0.6
+exit 5,2.5
+walls
+      +--+
+      |  |
+      +  +
+      |  |
+      +  +--+--+
+      |        X
+      +  +--+--+
+      |  |
+      +  +
+      |  |
+      +  +

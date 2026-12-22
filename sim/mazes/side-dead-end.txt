@@ -1,0 +1,18 @@
+# The side opening on the left is a dead end and straight on is the way out.
+# The left-hand rule explores the dead end first.
+cell 60
+start 2.5,-1.5 90
+tape 0  2.5,-1.8  2.5,0.6
+exit 2.5,5
+walls
+      +  +
+      |  |
+      +  +
+      |  |
++--+--+  +
+|        |
++--+--+  +
+      |  |
+      +  +
+      |  |
+      +  +

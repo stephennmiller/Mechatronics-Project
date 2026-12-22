@@ -12,7 +12,7 @@ This project implements a maze-solving robot using an Arduino UNO R4 WiFi. The r
 - **PID control** — separate, isolated controllers for each mode with two-layer anti-windup
 - **Non-blocking state machine** — no `delay()` calls during navigation; sensors read continuously even during turns
 - **Dynamic wall switching** — debounced left/right wall selection based on sensor readings
-- **Junction handling** — T-junction and four-way detection with consistent left-turn heuristic
+- **Junction handling** — T-junction, four-way and side-opening detection, solved with the left-hand rule
 - **IR auto-calibration** — per-sensor thresholds and polarity detected at startup; falls back to hardcoded defaults on failure
 - **Calibration-friendly** — all tunable constants in a single config section at the top of the file
 - **Togglable debug output** — `#define DEBUG` compiles serial output in or out
@@ -194,7 +194,7 @@ Tune these values in **Section 3** of `MazeRobot.ino`:
 | `BATT_VREF` | Trim once so the `BATT` reading in the serial monitor matches a meter on the pack. |
 | `TRIM_*` | If the robot drifts, adjust per-motor offsets (+/- 30). |
 | `TURN_90_DURATION` | Run a turn test and adjust until the robot turns exactly 90 degrees. |
-| `JUNCTION_ENTRY_MM` | How far to drive into a junction before turning (200, for 50-60 cm corridors). Raise it if the tail clips the corridor walls, lower it if the nose hits the far wall. Calibrate `TURN_90_DURATION` first. |
+| `JUNCTION_ENTRY_MM` | How far to drive into a junction before turning (200, for 50-60 cm corridors; try 300 for 70-80 cm). Raise it if the tail clips the corridor walls, lower it if the nose hits the far wall. Calibrate `TURN_90_DURATION` first. |
 | `EXIT_CONFIRM_MM` | How far to drive in the open before calling it the exit (700). Keep it longer than your corridors are wide. |
 | `KP/KI/KD_LINE/WALL` | Start with Kp only, increase until oscillation, back off 20%, then add Kd and Ki. |
 
