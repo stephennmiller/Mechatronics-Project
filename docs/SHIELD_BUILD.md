@@ -107,7 +107,7 @@ Cut out x 33.1–58.9 mm, y 10.5–27.9 mm, measured from that same corner. That
 
 ## 5. Fit and check
 
-1. **Kapton tape:** put one layer under the board over the DC jack and the ESP32 2×3 header.
+1. **Kapton tape:** put one layer under the board over the DC jack and the ESP32 2×3 header. **Tape over the jack's opening too.** The jack is wired to `VIN`, so with the battery connected an adapter there would feed straight into the pack.
 2. **Height:** fit the shield. It should rest on the DC jack, whose top is about 1.4 mm above the UNO's header tops, with the stacking pins about 1.5 mm short of fully seated.
    - If the pins don't grip at that height, use longer-pin stacking headers.
    - The harness lengths assume this height.
