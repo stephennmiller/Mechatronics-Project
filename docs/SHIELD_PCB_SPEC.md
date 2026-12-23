@@ -143,7 +143,7 @@ Leave at least 0.3 mm between neighbouring 1×4 housings, which are about 10.2 m
 | Signal tracks | 0.25 mm or wider, 0.2 mm clearance or more |
 | Tracks to pads | 0.35 mm or more (hand soldering); +5V and VBAT tracks 0.5 mm or more from other pads |
 | J14 holes | 1.5 mm drill, 3.0 mm pad |
-| Reset button | 5 mm hole at (6.3, 49.5), which leaves 1.3 mm of board beside it |
+| Reset button | 5 mm hole at (6.37, 49.4), centered on the button in Arduino's 3D model, which leaves 1.4 mm of board beside it |
 | UNO ESP32 header | No through-hole leads over x 14.7–22.8, y 39.2–44.8 |
 | +5V and VBAT tracks | 1.0 mm or wider (about 0.4 A each) |
 | Ground | Pour on both layers, joined with vias, unbroken under SDA1/SCL1 |
