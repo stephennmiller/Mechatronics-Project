@@ -146,6 +146,7 @@ Leave at least 0.3 mm between neighbouring 1×4 housings, which are about 10.2 m
 | Reset button | 5 mm hole at (6.37, 49.4), centered on the button in Arduino's 3D model, which leaves 1.4 mm of board beside it |
 | UNO ESP32 header | No through-hole leads over x 14.7–22.8, y 39.2–44.8 |
 | +5V and VBAT tracks | 1.0 mm or wider (about 0.4 A each) |
+| Heat | About 1 °C from the shield itself while running, by calculation ([map](../hardware/shield/heat.svg)). Run `hardware/shield/heat.py` again after changing tracks or loads |
 | Ground | Pour on both layers, joined with vias, unbroken under SDA1/SCL1 |
 | SDA1/SCL1 | Short, and away from the ENA/ENB PWM tracks |
 | Header holes | 1.0 mm finished |
