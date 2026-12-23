@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Wiring (README):** a 1N5408 diode across the battery wires, after the fuse and switch, protects the L298N from a reversed battery by blowing the fuse. The UNO already has its own protection on `VIN`
+
 ### Changed
 
 - A direction change now also writes the MCP23008's direction register, one more I2C write. Unchanged directions still send nothing
