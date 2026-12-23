@@ -18,11 +18,15 @@ bool tape[4] = {true, true, true, true};                     // which IR sensors
 bool tapeReadsHigh = true;
 bool booting = true;             // setup() is still calibrating the IR sensors
 bool jammed[2] = {false, false}; // wheels on this side cannot turn
+float packVolts = 8.0;
+int silentRegister = -1;         // writes to this expander register get no answer
+int expanderWrites = 0;
 
 unsigned long clockUs = 0;
 int adcRef = AR_DEFAULT;
 int pwm[2];
-uint8_t directionBits;
+uint8_t latch, inputs = 0xFF;    // the expander's OLAT and IODIR (1 = input) registers
+uint8_t directionBits;           // what its pins drive
 void (*isrOnPin[20])();
 double edgeDebt[2];
 
@@ -43,7 +47,7 @@ void tick(unsigned long us) {
 
 int analogRead(int pin) {
   tick(20);
-  if (pin == PIN_BATTERY) return adcRef == AR_INTERNAL ? (int)(8.0 / VOLTAGE_SCALE) : 0;  // 8.0 V pack
+  if (pin == PIN_BATTERY) return adcRef == AR_INTERNAL ? (int)(packVolts / VOLTAGE_SCALE) : 0;
   int i = pin - PIN_IR1;
   bool sweep = booting && clockUs > 1100000;  // calibration phase 2: tape passes under each sensor in turn
   bool onTape = sweep ? (int)(clockUs / 250000 % 4) == i : tape[i];
@@ -59,7 +63,15 @@ unsigned long pingCm(int trig, int maxCm) {
 void analogReference(int ref) { adcRef = ref; }
 void analogWrite(int pin, int value) { pwm[pin == PIN_ENB] = value; }
 void attachInterrupt(int pin, void (*isr)(), int) { isrOnPin[pin] = isr; }
-bool expanderWrite(uint8_t reg, uint8_t value) { if (reg == EXP_REG_OLAT) directionBits = value; return true; }
+bool expanderWrite(uint8_t reg, uint8_t value) {
+  expanderWrites++;
+  if (reg == silentRegister) return false;
+  if (reg == EXP_REG_OLAT) latch = value;
+  if (reg == EXP_REG_IODIR) inputs = value;
+  directionBits = latch & ~inputs;
+  return true;
+}
+void expanderRestarts() { latch = 0; inputs = 0xFF; directionBits = 0; }  // its 3.3 V dropped out for a moment
 
 // --- Driving the sketch ---------------------------------------------------
 std::vector<RobotState> entries;  // every state the robot has entered, in order
@@ -781,6 +793,90 @@ void placeAgreesWithTheTraining() {  // the same readings through ml/train.py's 
   CHECK(differ == 0);
 }
 
+// Power
+void oneBatteryDipIsIgnored() {
+  boot();
+  runFor(1000);
+  packVolts = 6.3;
+  runFor(BATT_CHECK_MS + 100);  // at least one low reading
+  packVolts = 8.0;
+  runFor(4000);
+  CHECK(currentState == STATE_LINE_FOLLOWING);
+}
+
+void batteryDipsWithGoodReadingsBetweenAreIgnored() {
+  boot();
+  runFor(1000);
+  for (int i = 0; i < 6; i++) {
+    packVolts = 6.3;
+    runFor(2 * BATT_CHECK_MS);
+    packVolts = 6.9;
+    runFor(BATT_CHECK_MS + 100);
+  }
+  CHECK(currentState == STATE_LINE_FOLLOWING);
+}
+
+void sustainedLowBatteryStopsTheRobot() {
+  boot();
+  runFor(1000);
+  packVolts = 6.7;
+  long ms = runUntil(STATE_ERROR, 5000);
+  CHECK(ms > 1400 && ms < 2100);
+  CHECK(pwm[0] == 0 && pwm[1] == 0);
+}
+
+void lowBatteryAtStartUpStopsTheRobotBeforeItDrives() {
+  packVolts = 6.5;
+  boot();
+  step();
+  CHECK(currentState == STATE_ERROR);
+  CHECK(pwm[0] == 0 && pwm[1] == 0);
+}
+
+void usbPowerStopsTheRobotBeforeItDrives() {  // A4 reads 0 V; later the stall check would stop it with the wrong error
+  packVolts = 0;
+  boot();
+  step();
+  CHECK(currentState == STATE_ERROR);
+  CHECK(pwm[0] == 0 && pwm[1] == 0);
+}
+
+void expanderRestartRecoversOnTheNextDirectionChange() {
+  boot();
+  runFor(1000);
+  expanderRestarts();
+  driveTank(-100, 100);
+  CHECK(directionBits == ((1 << EXP_IN2) | (1 << EXP_IN3)));
+}
+
+void expanderRestartOnTheLineDoesNotEndTheRun() {  // dead motors look like a stall; backing up brings them back
+  boot();
+  runFor(1000);
+  expanderRestarts();
+  runFor(6000);
+  CHECK(currentState == STATE_LINE_FOLLOWING);
+  CHECK(timesEntered(STATE_BACKING_UP) == 1);
+}
+
+void unansweredDirectionRegisterWriteStopsTheRobot() {
+  boot();
+  runFor(1000);
+  silentRegister = EXP_REG_IODIR;
+  driveTank(-100, 100);
+  CHECK(pwm[0] == 0 && pwm[1] == 0);
+  step();
+  CHECK(currentState == STATE_ERROR);
+}
+
+void drivingStraightOnSendsNothingToTheExpander() {
+  boot();
+  runFor(1000);
+  expanderWrites = 0;
+  runFor(3000);
+  CHECK(pwm[0] > 0 && pwm[1] > 0);
+  CHECK(expanderWrites == 0);
+}
+
 const struct { const char* name; void (*run)(); } tests[] = {
   TEST(openLineMazeIsNotStuck), TEST(lineBesideOneSteadyWallIsNotStuck), TEST(lostLineWithJammedWheelsIsStuck),
   TEST(wheelsSlippingAgainstAWallIsStuck), TEST(stalledWheelOnTheLineIsCaughtFast),
@@ -810,6 +906,10 @@ const struct { const char* name; void (*run)(); } tests[] = {
   TEST(tapeUnderBothMiddleSensorsHigh), TEST(tapeUnderBothMiddleSensorsLow),
   TEST(tapeUnderAllSensorsHigh), TEST(tapeUnderAllSensorsLow),
   TEST(placeNeedsAFullWindow), TEST(placeTellsLeftFromRight), TEST(placeForgetsWhatItSawBeforeATurn), TEST(placeOfSteadyReadings), TEST(placeAgreesWithTheTraining),
+  TEST(oneBatteryDipIsIgnored), TEST(batteryDipsWithGoodReadingsBetweenAreIgnored), TEST(sustainedLowBatteryStopsTheRobot),
+  TEST(lowBatteryAtStartUpStopsTheRobotBeforeItDrives), TEST(usbPowerStopsTheRobotBeforeItDrives),
+  TEST(expanderRestartRecoversOnTheNextDirectionChange), TEST(expanderRestartOnTheLineDoesNotEndTheRun),
+  TEST(unansweredDirectionRegisterWriteStopsTheRobot), TEST(drivingStraightOnSendsNothingToTheExpander),
 };
 
 int main() {

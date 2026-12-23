@@ -275,6 +275,7 @@ enum USIndex : uint8_t { US_FRONT = 0, US_LEFT = 1, US_RIGHT = 2, NUM_US_SENSORS
 #define BATT_VREF           1.43     // R4 internal reference (core AR_INTERNAL_VOLTAGE); spec ±5%: trim once against a meter
 #define BATT_SAMPLES        8        // A4 readings averaged in each battery read
 #define BATT_CHECK_MS       500      // Time between battery reads
+#define BATT_LOW_READS      4        // Low reads in a row that stop the robot: 1.5-2 s, longer than a turn or stall sags the pack
 #define BATT_SETTLE_US      5        // Settle after switching the reference (same as the core uses)
 #define VOLTAGE_SCALE       (((DIVIDER_R1 + DIVIDER_R2) / DIVIDER_R2) * (BATT_VREF / 1023.0))
 static_assert(8.4 * DIVIDER_R2 / (DIVIDER_R1 + DIVIDER_R2) < BATT_VREF, "Divider puts a full 2S pack above BATT_VREF");
@@ -468,8 +469,8 @@ struct Motor {
 };
 
 // --- MCP23008 direction outputs ---
-// expOut shadows the output latch so each change is one I2C write,
-// and unchanged directions cost no bus traffic at all.
+// expOut shadows the output latch, so unchanged directions cost no bus
+// traffic at all.
 uint8_t expOut = 0;
 bool expOk = false;
 volatile int8_t sideDir[NUM_MOTORS] = {0, 0};  // Last commanded direction per side (+1/-1/0); read by the encoder ISRs
@@ -491,14 +492,15 @@ bool expInit() {
   return expOk;
 }
 
-// motorDir: set both direction bits of one motor with a single write.
-// Returns false if the expander did not acknowledge.
+// motorDir: set both direction bits of one motor with a single latch write.
+// Returns false if the expander did not acknowledge. IODIR goes along because an
+// expander that lost its 3.3 V restarts with all pins as inputs, but still answers.
 bool motorDir(const Motor* m, bool in1, bool in2) {
   uint8_t next = expOut;
   next = in1 ? (next | (1 << m->in1Bit)) : (next & ~(1 << m->in1Bit));
   next = in2 ? (next | (1 << m->in2Bit)) : (next & ~(1 << m->in2Bit));
   if (next == expOut && expOk) return true;
-  expOk = expWriteReg(EXP_REG_OLAT, next);
+  expOk = expWriteReg(EXP_REG_OLAT, next) && expWriteReg(EXP_REG_IODIR, 0x00);
   if (expOk) expOut = next;
   return expOk;
 }
@@ -1576,9 +1578,11 @@ void victoryBlink() {
 //
 // BATTERY MONITORING:
 //   The battery voltage is read through a voltage divider on A4.
-//   If it drops below VOLTAGE_THRESHOLD (6.8V for a 2S 7.4V pack),
-//   the robot enters ERROR_STATE to prevent erratic behavior
-//   from low-voltage motor driving or brownout resets.
+//   If it stays below VOLTAGE_THRESHOLD (6.8V for a 2S 7.4V pack)
+//   for BATT_LOW_READS reads in a row, the robot enters ERROR_STATE
+//   to prevent erratic behavior from low-voltage motor driving or
+//   brownout resets. A shorter dip is motor current, not an empty pack.
+//   The first read after a reset has the motors off, so one low is enough.
 //
 //   IMPORTANT: DIVIDER_R1/R2 MUST match the resistors fitted, and
 //   BATT_VREF should be trimmed once against a meter. See Section 3.
@@ -1632,8 +1636,9 @@ float readBatteryRaw() {
 //
 // Called every loop() iteration, but reads the battery only once per
 // BATT_CHECK_MS and returns true in between. Returns false (and enters error
-// state) if that read is below VOLTAGE_THRESHOLD. The main loop uses this as an early
-// exit: if (!checkBattery()) return;
+// state) once BATT_LOW_READS reads in a row are below VOLTAGE_THRESHOLD, or if
+// the very first one is. The main loop uses this as an early exit:
+// if (!checkBattery()) return;
 //
 // VOLTAGE DIVIDER MATH:
 //   The ADC reads 0-BATT_VREF (internal 1.43 V reference) mapped to 0-1023.
@@ -1644,6 +1649,7 @@ float readBatteryRaw() {
 //   This combined factor is VOLTAGE_SCALE (see Section 3).
 bool checkBattery() {
   static unsigned long lastEvalTime = 0;
+  static uint8_t lowReads = BATT_LOW_READS - 1;  // The first read has the motors still off: low is an empty pack or USB power, not sag
 
   // Switching the reference twice per loop would be wasted work
   unsigned long now = millis();
@@ -1652,7 +1658,8 @@ bool checkBattery() {
 
   float voltage = readBatteryRaw() * VOLTAGE_SCALE;
   DEBUG_PRINTF("BATT %d mV\n", (int)(voltage * 1000));  // Compare with a meter to trim BATT_VREF
-  if (voltage < VOLTAGE_THRESHOLD) {
+  lowReads = voltage < VOLTAGE_THRESHOLD ? lowReads + 1 : 0;
+  if (lowReads >= BATT_LOW_READS) {
     enterErrorState("Battery voltage below threshold");
     return false;
   }

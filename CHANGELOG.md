@@ -12,6 +12,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Wiring (README):** a 1N5408 diode across the battery wires, after the fuse and switch, protects the L298N from a reversed battery by blowing the fuse. The UNO already has its own protection on `VIN`
 
+### Changed
+
+- A direction change now also writes the MCP23008's direction register, one more I2C write. Unchanged directions still send nothing
+
+### Fixed
+
+- One low battery reading no longer ends the run. Motor current in a turn or a stall pulls the pack down for a moment, so the robot now stops only after `BATT_LOW_READS` (Section 3, 4) readings in a row below `VOLTAGE_THRESHOLD`, which takes 1.5-2 s. A low first reading at startup, with the motors still off, stops it at once as before
+- After a brief loss of its 3.3 V, the MCP23008 came back with all pins as inputs but still answered, so the motors stayed dead with no expander error. They now work again at the next direction change
+
 ## [v3.0.1](https://github.com/stephennmiller/Mechatronics-Project/releases/tag/v3.0.1) - 2026-12-22 ([#57](https://github.com/stephennmiller/Mechatronics-Project/pull/57))
 
 ### Fixed
