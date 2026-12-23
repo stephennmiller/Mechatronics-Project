@@ -26,7 +26,7 @@ PLACE = {
 OUTLINE = [(64.516, 53.34, 0), (66.04, 51.816, 0), (66.04, 40.386, 0), (68.58, 37.846, 0), (68.58, 5.08, 0), (66.04, 2.54, 0), (66.04, 1, -90),
            (65.04, 0, 0), (1, 0, -90), (0, 1, 0), (0, 52.34, -90), (1, 53.34, 0)]
 WINDOW = (33.1, 10.5, 58.9, 27.9)
-RESET = (6.3, 49.5, 2.5)    # hole over the UNO reset button: centre and radius
+RESET = (6.37, 49.4, 2.5)    # hole over the UNO reset button: the button's centre in Arduino's 3D model (ABX00087), and radius
 # ESP header: its 2x3 pins stand about 2.4 mm below the board (position scaled from the UNO datasheet, 1 mm margin)
 NO_LEADS = {'DC jack': (0, 3.4, 13.5, 12.9), 'USB-C': (0, 31.6, 14, 44.1), 'ESP header': (14.7, 39.2, 22.8, 44.8)}
 TERMINAL = (-0.1, 16.82, 10.1, 27.58)    # J14's terminal block in the robot model. It is bigger than J14's outline and hides any print under it
