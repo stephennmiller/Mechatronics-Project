@@ -2,6 +2,8 @@
 // and checks what it decides. There is no physics: nothing here says how far
 // the robot really drives or turns.
 #include "Arduino.h"
+#include <algorithm>
+#include <string>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <vector>
@@ -21,6 +23,7 @@ bool jammed[2] = {false, false}; // wheels on this side cannot turn
 float packVolts = 8.0;
 int silentRegister = -1;         // writes to this expander register get no answer
 int expanderWrites = 0;
+bool expanderWorks = true;       // the motor direction chip answers
 
 unsigned long clockUs = 0;
 int adcRef = AR_DEFAULT;
@@ -61,11 +64,16 @@ unsigned long pingCm(int trig, int maxCm) {
 }
 
 void analogReference(int ref) { adcRef = ref; }
-void analogWrite(int pin, int value) { pwm[pin == PIN_ENB] = value; }
+unsigned long printsAtStop = 0;  // serialPrints when a motor was last switched off
+void analogWrite(int pin, int value) {
+  int& now = pwm[pin == PIN_ENB];
+  if (now && !value) printsAtStop = serialPrints;
+  now = value;
+}
 void attachInterrupt(int pin, void (*isr)(), int) { isrOnPin[pin] = isr; }
 bool expanderWrite(uint8_t reg, uint8_t value) {
   expanderWrites++;
-  if (reg == silentRegister) return false;
+  if (!expanderWorks || reg == silentRegister) return false;
   if (reg == EXP_REG_OLAT) latch = value;
   if (reg == EXP_REG_IODIR) inputs = value;
   directionBits = latch & ~inputs;
@@ -877,6 +885,208 @@ void drivingStraightOnSendsNothingToTheExpander() {
   CHECK(expanderWrites == 0);
 }
 
+// Run log
+void runIsLoggedFiveTimesASecond() {
+  boot();
+  runFor(3000);
+  CHECK(logCount >= 13 && logCount <= 16);
+}
+
+void stateChangeIsLoggedAtOnce() {  // a 300 ms turn must not fall between two rows
+  bootIntoCorridor(CLEAR);
+  walls(10, 25, CLEAR);
+  CHECK(runUntil(STATE_TURNING, 5000) >= 0);
+  step();
+  CHECK(logRows[(logCount - 1) % RUN_LOG_ROWS].state == STATE_TURNING);
+}
+
+void lastRowShowsTheMomentBeforeTheStop() {
+  boot();
+  runFor(1000);
+  enterErrorState("x");
+  const LogRow& r = logRows[(logCount - 1) % RUN_LOG_ROWS];
+  CHECK(r.state == STATE_LINE_FOLLOWING && r.pwm[0] > 0 && r.pwm[1] > 0);
+  CHECK(!strcmp(stopReason, "x"));
+}
+
+void motorsStopBeforeAnythingIsPrinted() {
+  boot();
+  runFor(1000);
+  unsigned long before = serialPrints;
+  enterErrorState("x");
+  CHECK(pwm[0] == 0 && pwm[1] == 0);
+  CHECK(printsAtStop == before);
+}
+
+void rowShowsWhatTheRobotKnows() {  // a different value in every column, so a swap shows
+  boot();
+  dist[US_FRONT] = 11; dist[US_LEFT] = 22; dist[US_RIGHT] = 33;
+  odomSpeedMmS[0] = 101; odomSpeedMmS[1] = -102;
+  sidePwm[0] = 150; sideDir[0] = 1;
+  sidePwm[1] = 160; sideDir[1] = -1;
+  lastPidOutput = -7;
+  irOnLine[0] = irOnLine[1] = irOnLine[3] = false;
+  irOnLine[2] = true;
+  placeGuess = PLACE_LEFT;
+  currentState = STATE_WALL_FOLLOWING;
+  addLogRow();
+  LogRow& r = logRows[logCount - 1];
+  r.ms = 4952;
+  char line[100];
+  rowLine(line, sizeof(line), r);
+  CHECK(!strcmp(line, "4952,wall,11,22,33,101,-102,150,-160,-7,..#.,left open\n"));
+  CHECK(!strcmp(LOG_COLUMNS, "ms,state,front,left,right,mmsL,mmsR,pwmL,pwmR,pid,tape,place\n"));
+}
+
+void statesAreNamedRight() {
+  CHECK(!strcmp(STATE_NAMES[STATE_LINE_FOLLOWING], "line") && !strcmp(STATE_NAMES[STATE_WALL_FOLLOWING], "wall"));
+  CHECK(!strcmp(STATE_NAMES[STATE_TURNING], "turn") && !strcmp(STATE_NAMES[STATE_BACKING_UP], "backup"));
+  CHECK(!strcmp(STATE_NAMES[STATE_MODE_SWITCH], "switch"));
+}
+
+void statsTextIsRight() {
+  RunStats s = {};
+  s.startMs = 1000; s.stopMs = 5000; s.loops = 2; s.maxLoopMs = 3; s.turns = 4;
+  s.wallSwitches = 5; s.lineLost = 6; s.minBattMv = 7; s.wallModeMs = 8;
+  char line[200];
+  statsLine(line, sizeof(line), s);
+  CHECK(!strcmp(line, "run_ms=4000 loops=2 max_loop_ms=3 turns=4 wall_switches=5 line_lost=6 min_batt_mv=7 wall_mode_ms=8"));
+}
+
+void runTimeLeavesOutCalibration() {
+  boot();
+  runFor(3000);
+  enterErrorState("x");
+  CHECK(runStats.stopMs - runStats.startMs >= 3000 && runStats.stopMs - runStats.startMs < 3200);
+}
+
+void wallSwitchesAreCounted() {
+  bootIntoCorridor(CLEAR);
+  walls(CLEAR, 25, CLEAR);
+  runFor(1500);
+  CHECK(!followRightWall && runStats.wallSwitches == 1);
+  walls(CLEAR, CLEAR, 25);
+  runFor(1500);
+  CHECK(followRightWall && runStats.wallSwitches == 2);
+}
+
+void longRunKeepsTheNewestRows() {
+  boot();
+  runFor(100000);
+  CHECK(logCount > RUN_LOG_ROWS);
+  for (uint32_t i = logCount - RUN_LOG_ROWS + 1; i < logCount; i++)
+    CHECK(logRows[i % RUN_LOG_ROWS].ms > logRows[(i - 1) % RUN_LOG_ROWS].ms);
+}
+
+void statsAreCounted() {
+  bootIntoCorridor(CLEAR);
+  walls(10, 25, CLEAR);
+  CHECK(runUntil(STATE_TURNING, 5000) >= 0);
+  CHECK(runStats.turns == 1 && runStats.lineLost > 0 && runStats.wallModeMs > 0);
+  CHECK(runStats.maxLoopMs > 0 && runStats.maxLoopMs < 50);
+  CHECK(runStats.minBattMv > 7900 && runStats.minBattMv < 8100);  // the test pack is 8.0 V
+}
+
+std::string download() {  // a phone opens the page
+  wifiSent.clear();
+  wifiVisitor = true;
+  wifiRequest = "GET / HTTP/1.1\r\nHost: x\r\n\r\n";
+  step();
+  return wifiSent;
+}
+
+bool has(const std::string& s, const char* text) { return s.find(text) != std::string::npos; }
+
+void wifiStaysOffWhileDriving() {
+  boot();
+  runFor(3000);
+  jammed[0] = jammed[1] = true;  // ends in the error state, through turns and backing up
+  while (currentState != STATE_ERROR) { CHECK(wifiCalls == 0); step(); }
+  CHECK(pwm[0] == 0 && pwm[1] == 0);
+  step();
+  CHECK(wifiCalls > 0);
+}
+
+void exitLogIsServed() {
+  bootIntoCorridor(CLEAR);
+  walls(CLEAR, 150, 150);
+  CHECK(runUntil(STATE_EXIT_FOUND, 4000) >= 0);
+  std::string s = download();
+  CHECK(s.rfind("HTTP/1.1 200 OK\r\n", 0) == 0);
+  CHECK(has(s, "# stopped: Exit found\n") && has(s, ",wall,200,150,150,"));
+}
+
+void fullLogIsServedWhole() {
+  boot();
+  runFor(100000);
+  enterErrorState("x");
+  std::string s = download();
+  CHECK(std::count(s.begin(), s.end(), '\n') == RUN_LOG_ROWS + 8);  // 4 HTTP lines, 4 lines above the rows
+  CHECK(has(s, "\n# run_ms="));
+  size_t at = s.find(LOG_COLUMNS);
+  CHECK(at != std::string::npos);
+  long last = 0;
+  for (at = s.find('\n', at) + 1; at < s.size(); at = s.find('\n', at) + 1) {  // oldest first
+    long ms = atol(s.c_str() + at);
+    CHECK(ms > last || (ms == last && s.find('\n', at) + 1 == s.size()));  // the stop can share its millisecond
+    last = ms;
+  }
+  CHECK(wifiRequest.empty() && !wifiVisitor);  // read to the end, then hung up
+}
+
+void setupFaultIsServed() {
+  expanderWorks = false;
+  setup();
+  std::string s = download();
+  CHECK(has(s, "# stopped: MCP23008 expander not found") && has(s, "# rows 1 of 1\n"));
+}
+
+void noAccessPointIsTriedOnce() {
+  wifiWorks = false;
+  boot();
+  enterErrorState("x");
+  runFor(2000);
+  CHECK(wifiCalls == 1 && pwm[0] == 0 && pwm[1] == 0);
+}
+
+void silentVisitorDoesNotBlockTheNext() {
+  boot();
+  enterErrorState("x");
+  wifiVisitor = true;  // connects, sends nothing
+  unsigned long t = millis();
+  step();
+  CHECK(millis() - t < 1500);
+  CHECK(has(download(), "# stopped: x\n"));
+}
+
+void longStopReasonIsCutShort() {  // or it would write past the end of logText
+  boot();
+  static const std::string reason(600, 'x');
+  enterErrorState(reason.c_str());
+  std::string s = download();
+  CHECK(has(s, ("\n# stopped: " + std::string(100, 'x') + "\n# run_ms=").c_str()));
+  CHECK(s.size() < sizeof(logText));  // one row, so one buffer
+}
+
+void visitorWhoLeavesIsDropped() {  // on the board each failed send can take seconds
+  boot();
+  runFor(100000);
+  enterErrorState("x");
+  wifiVisitorLeft = true;
+  download();
+  CHECK(wifiCalls < 10);
+  wifiVisitorLeft = false;
+  CHECK(has(download(), "# rows 400 of "));
+}
+
+void logCanBeDownloadedTwice() {
+  boot();
+  runFor(2000);
+  enterErrorState("x");
+  std::string first = download();
+  CHECK(first.size() > 300 && download() == first);
+}
+
 const struct { const char* name; void (*run)(); } tests[] = {
   TEST(openLineMazeIsNotStuck), TEST(lineBesideOneSteadyWallIsNotStuck), TEST(lostLineWithJammedWheelsIsStuck),
   TEST(wheelsSlippingAgainstAWallIsStuck), TEST(stalledWheelOnTheLineIsCaughtFast),
@@ -910,6 +1120,14 @@ const struct { const char* name; void (*run)(); } tests[] = {
   TEST(lowBatteryAtStartUpStopsTheRobotBeforeItDrives), TEST(usbPowerStopsTheRobotBeforeItDrives),
   TEST(expanderRestartRecoversOnTheNextDirectionChange), TEST(expanderRestartOnTheLineDoesNotEndTheRun),
   TEST(unansweredDirectionRegisterWriteStopsTheRobot), TEST(drivingStraightOnSendsNothingToTheExpander),
+  TEST(runIsLoggedFiveTimesASecond), TEST(stateChangeIsLoggedAtOnce), TEST(lastRowShowsTheMomentBeforeTheStop),
+  TEST(motorsStopBeforeAnythingIsPrinted), TEST(rowShowsWhatTheRobotKnows), TEST(statesAreNamedRight),
+  TEST(statsTextIsRight), TEST(runTimeLeavesOutCalibration), TEST(wallSwitchesAreCounted),
+  TEST(longRunKeepsTheNewestRows), TEST(statsAreCounted),
+  TEST(wifiStaysOffWhileDriving), TEST(exitLogIsServed), TEST(fullLogIsServedWhole), TEST(setupFaultIsServed),
+  TEST(noAccessPointIsTriedOnce), TEST(silentVisitorDoesNotBlockTheNext), TEST(visitorWhoLeavesIsDropped),
+  TEST(longStopReasonIsCutShort),
+  TEST(logCanBeDownloadedTwice),
 };
 
 int main() {

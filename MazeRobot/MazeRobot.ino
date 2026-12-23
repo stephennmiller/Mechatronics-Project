@@ -42,13 +42,16 @@
 //  - NewPing library (install via Arduino IDE Library Manager)
 //  - Arduino_LED_Matrix (bundled with the UNO R4 board package)
 //  - Wire (bundled): MCP23008 I/O expander on the Qwiic bus (Wire1)
+//  - WiFiS3 (bundled): serves the run log after the robot has stopped
 // ========================================================
 
 #include <NewPing.h>
 #include <Arduino_LED_Matrix.h>
 #include <Wire.h>
+#include <WiFiS3.h>        // Only used once the robot has stopped: every call blocks
 #include <FspLinkIrq.h>   // getIrqIndexFromPin(): encoder interrupt self-check
 #include "PlaceNet.h"      // placeOf(): neural network that guesses where in the maze the robot is
+#include "RunLog.h"        // LogRow, RunStats: the run log and its text form
 
 // Forward declarations to prevent Arduino auto-prototype errors.
 // The Arduino preprocessor generates function prototypes at the top
@@ -319,6 +322,12 @@ static_assert(8.4 * DIVIDER_R2 / (DIVIDER_R1 + DIVIDER_R2) < BATT_VREF, "Divider
 // The network was trained on readings this far apart (8 of them: 0.4 s, about 13 cm
 // at BASE_SPEED). After changing this, run ml/train.py again.
 #define PLACE_EVERY_MS       50
+
+// -- Run Log --
+// 20 bytes a row. When the log is full the oldest rows go: the end of a run explains the stop.
+#define RUN_LOG_ROWS        400   // About 80 s
+#define RUN_LOG_EVERY_MS    200   // A change of state adds a row at once
+#define RUN_LOG_WIFI "MazeRobot"  // Network the robot opens after it has stopped. No password: the log is read-only
 
 // =====================================================
 // SECTION 4: TYPE DEFINITIONS
@@ -660,6 +669,7 @@ enum RobotState : uint8_t {
   STATE_ERROR,            // Fault detected, motors stopped
   STATE_EXIT_FOUND        // Maze solved, robot stopped
 };
+static_assert(sizeof(STATE_NAMES) / sizeof(STATE_NAMES[0]) == STATE_EXIT_FOUND + 1, "RunLog.h: STATE_NAMES must match RobotState");
 
 // Direction for spin turns (used by startTurn/startBackupAndTurn)
 enum TurnDir : uint8_t { TURN_LEFT, TURN_RIGHT };
@@ -801,6 +811,13 @@ uint8_t placeCount = 0;                           // How many of them are filled
 unsigned long placeReadAt = 0;                    // millis() of the newest one
 MazePlace placeGuess = PLACE_UNKNOWN;
 
+// --- Run Log ---
+LogRow logRows[RUN_LOG_ROWS];   // Row n is at n % RUN_LOG_ROWS
+uint32_t logCount = 0;          // Rows ever written
+RunStats runStats = {};
+const char* stopReason = "";
+char logText[512];              // Where the log is turned into text. Too big for the 1 KB stack
+
 // =====================================================
 // SECTION 7: DRIVE HELPERS
 //
@@ -877,6 +894,7 @@ TurnDir getJunctionTurn() {
 //                (usually STATE_WALL_FOLLOWING)
 //   duration   - turn time in ms (default: TURN_90_DURATION)
 void startTurn(TurnDir dir, RobotState afterState, unsigned long duration = TURN_90_DURATION) {
+  runStats.turns++;
   pendingTurn = dir;
   returnState = afterState;
   openMm = 0;  // What was open before the turn says nothing about the new direction
@@ -1218,6 +1236,7 @@ void followLine() {
     // good state). The robot will either find the tape again or
     // the wall transition detector will trigger if we've entered
     // the walled section.
+    runStats.lineLost++;
     DEBUG_PRINTLN("Line lost!");
     lastPidOutput = 0;  // No PID active; avoid false saturation detection
     driveTank(SLOW_SPEED, SLOW_SPEED);  // Half of SLOW_SPEED (50) may not start on a low battery
@@ -1390,6 +1409,7 @@ void followWall() {
       pidReset(&pidWall);  // Reset PID to prevent integral carryover
       setLed(LED_RIGHT, HIGH);
       setLed(LED_LEFT, LOW);
+      runStats.wallSwitches++;
       DEBUG_PRINTLN("Switched to RIGHT wall");
     }
   } else if (shouldSwitchToLeft && followRightWall) {
@@ -1400,6 +1420,7 @@ void followWall() {
       pidReset(&pidWall);
       setLed(LED_RIGHT, LOW);
       setLed(LED_LEFT, HIGH);
+      runStats.wallSwitches++;
       DEBUG_PRINTLN("Switched to LEFT wall");
     }
   } else {
@@ -1507,6 +1528,7 @@ bool isWallMazeTransition() {
 // to settle before beginning PID wall tracking. This prevents
 // transient sensor readings from causing erratic initial behavior.
 void switchToWallMode() {
+  runStats.wallModeMs = millis() - runStats.startMs;
   DEBUG_PRINTLN("=== SWITCHING TO WALL MODE ===");
   currentState = STATE_MODE_SWITCH;
   driveStop();
@@ -1602,12 +1624,58 @@ void victoryBlink() {
 //   within STUCK_COOLDOWN_MS, escalates to ERROR_STATE.
 //   PID saturation, turn timeout and wheel stall (encoders) also count
 //   as stuck; see checkStuck().
+//
+// RUN LOG:
+//   logRun() notes what the robot sees and does while it drives, in
+//   memory only. noteStop() closes the log with the reason for the stop.
+//   Then serveRunLog() opens a Wi-Fi network and serves it as a text page.
+//   Wi-Fi calls block, for up to 10 s each if the radio does not answer:
+//   never make one in a state where the motors may run.
 // =====================================================
+
+// addLogRow: note the current readings, speeds and state in the run log.
+void addLogRow() {
+  LogRow& r = logRows[logCount++ % RUN_LOG_ROWS];
+  r.ms = millis();
+  r.state = currentState;
+  for (uint8_t i = 0; i < NUM_US_SENSORS; i++) r.dist[i] = (uint8_t)dist[i];
+  for (uint8_t i = 0; i < NUM_MOTORS; i++) {
+    r.mmS[i] = (int16_t)odomSpeedMmS[i];
+    r.pwm[i] = sidePwm[i] * sideDir[i];
+  }
+  r.pid = (int16_t)lastPidOutput;
+  r.tape = 0;
+  for (uint8_t i = 0; i < NUM_IR_SENSORS; i++) r.tape |= irOnLine[i] << i;
+  r.place = placeGuess;
+}
+
+// logRun: call once per loop. Adds a row every RUN_LOG_EVERY_MS and whenever the state has changed.
+void logRun() {
+  static unsigned long lastLoopMs = 0, lastRowMs = 0;
+  static RobotState lastState;
+  unsigned long now = millis();
+  bool first = runStats.loops++ == 0;
+  if (!first && now - lastLoopMs > runStats.maxLoopMs) runStats.maxLoopMs = now - lastLoopMs;
+  lastLoopMs = now;
+  if (!first && currentState == lastState && now - lastRowMs < RUN_LOG_EVERY_MS) return;
+  lastRowMs = now;
+  lastState = currentState;
+  addLogRow();
+}
+
+// noteStop: close the log. Call before the state changes and the motors stop,
+// so the last row shows what the robot was doing. Prints nothing: that would delay the stop.
+void noteStop(const char* reason) {
+  addLogRow();
+  stopReason = reason;
+  runStats.stopMs = millis();
+}
 
 // enterErrorState: Safely stop the robot and indicate an error.
 // All motors are stopped, the error LED is lit, and all other
 // mode LEDs are turned off. The error message is printed to serial.
 void enterErrorState(const char* message) {
+  noteStop(message);
   currentState = STATE_ERROR;
   driveStop();
   setLed(LED_ERROR, HIGH);
@@ -1617,6 +1685,55 @@ void enterErrorState(const char* message) {
   setLed(LED_LEFT, LOW);
   DEBUG_PRINT("ERROR: ");
   DEBUG_PRINTLN(message);
+}
+
+// serveRunLog: call every loop once the robot has stopped. Prints the statistics and
+// opens the Wi-Fi network on the first call, then sends the log to each visitor, whatever they ask for.
+void serveRunLog() {
+  static WiFiServer server(80);  // Built on the first call: its 1 KB receive buffer does not exist while driving
+  static bool tried = false, up = false;
+  if (!tried) {
+    tried = true;
+    #ifdef DEBUG
+      statsLine(logText, sizeof(logText), runStats);
+      DEBUG_PRINTLN(logText);
+    #endif
+    up = WiFi.beginAP(RUN_LOG_WIFI) == WL_AP_LISTENING;
+    if (up) server.begin();
+    DEBUG_PRINTLN(up ? "Run log: join Wi-Fi " RUN_LOG_WIFI " and open http://192.168.4.1" : "Run log: Wi-Fi did not start");
+  }
+  if (!up) return;
+
+  WiFiClient client = server.available();
+  if (!client) return;
+
+  // Read to the blank line that ends the request: closing with data unread can cut the page short
+  unsigned long start = millis();
+  for (uint8_t newlines = 0; newlines < 2 && millis() - start < 1000;) {
+    if (!client.available()) continue;
+    char c = client.read();
+    if (c == '\n') newlines++;
+    else if (c != '\r') newlines = 0;
+  }
+
+  // Every write is a round trip to the radio, so send nearly full buffers, not lines.
+  // A failed one means the visitor has gone, and the rest would fail as slowly.
+  const int size = sizeof(logText);
+  uint32_t rows = logCount < RUN_LOG_ROWS ? logCount : RUN_LOG_ROWS;
+  int n = snprintf(logText, size, "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n# stopped: %.100s\n# ", stopReason);  // .100: a longer reason could overflow logText
+  n += statsLine(logText + n, size - n, runStats);
+  n += snprintf(logText + n, size - n, "\n# rows %lu of %lu\n%s", (unsigned long)rows, (unsigned long)logCount, LOG_COLUMNS);
+  bool sent = true;
+  for (uint32_t i = logCount - rows; i < logCount && sent; i++) {
+    if (n > size - 100) {  // A row takes up to 78
+      sent = client.write((const uint8_t*)logText, n) > 0;
+      n = 0;
+    }
+    n += rowLine(logText + n, size - n, logRows[i % RUN_LOG_ROWS]);
+  }
+  if (sent) sent = client.write((const uint8_t*)logText, n) > 0;
+  client.stop();
+  DEBUG_PRINTF("Log %s: %lu rows in %lu ms\n", sent ? "sent" : "cut off", (unsigned long)rows, millis() - start);
 }
 
 // readBatteryRaw: average of BATT_SAMPLES A4 readings against the internal
@@ -1658,6 +1775,8 @@ bool checkBattery() {
 
   float voltage = readBatteryRaw() * VOLTAGE_SCALE;
   DEBUG_PRINTF("BATT %d mV\n", (int)(voltage * 1000));  // Compare with a meter to trim BATT_VREF
+  uint32_t mv = (uint32_t)(voltage * 1000);
+  if (runStats.minBattMv == 0 || mv < runStats.minBattMv) runStats.minBattMv = mv;
   lowReads = voltage < VOLTAGE_THRESHOLD ? lowReads + 1 : 0;
   if (lowReads >= BATT_LOW_READS) {
     enterErrorState("Battery voltage below threshold");
@@ -1860,7 +1979,7 @@ bool checkStuck() {
 //
 // EXECUTION FLOW PER LOOP ITERATION:
 //   1. Check battery -> enter error state if low
-//   2. Read all sensors (IR + ultrasonic)
+//   2. Read all sensors (IR + ultrasonic) and note them in the run log
 //   3. Check stuck -> attempt recovery or enter error state
 //   4. Execute current state's logic
 //   5. State logic may change currentState for next iteration
@@ -1932,6 +2051,7 @@ void setup() {
   }
   #endif
 
+  runStats.startMs = millis();
   DEBUG_PRINTLN("Setup complete. Starting line following.");
 }
 
@@ -1975,8 +2095,11 @@ void encoderUpdate() {
 }
 
 void loop() {
-  // --- Skip all work in terminal states ---
-  if (currentState == STATE_ERROR || currentState == STATE_EXIT_FOUND) return;
+  // --- Stopped for good: only serve the run log ---
+  if (currentState == STATE_ERROR || currentState == STATE_EXIT_FOUND) {
+    serveRunLog();
+    return;
+  }
 
   // --- Safety: expander lost mid-run ---
   // motorSet() already cut that side's PWM; stop the other side too and say why.
@@ -1999,6 +2122,7 @@ void loop() {
   readUltrasonicSensors();
   updatePlace();
   encoderUpdate();
+  logRun();
 
   // --- Safety: detect stuck condition ---
   // If max retries exceeded, checkStuck() enters ERROR_STATE and
@@ -2038,6 +2162,7 @@ void loop() {
     case STATE_WALL_FOLLOWING:
       // Run PID wall tracking. Check for maze exit first.
       if (isExitFound()) {
+        noteStop("Exit found");
         currentState = STATE_EXIT_FOUND;
         driveStop();
         victoryBlink();

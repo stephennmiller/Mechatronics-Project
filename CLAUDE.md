@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Arduino UNO R4 WiFi-based maze-solving robot for UCF Mechatronics course. Solves a dual-maze problem: line maze (IR sensors + PID) then wall maze (ultrasonic sensors + PID), with automatic transition detection. The firmware is a single monolithic Arduino sketch at `MazeRobot/MazeRobot.ino`, plus `PlaceNet.h` and its generated weights.
+Arduino UNO R4 WiFi-based maze-solving robot for UCF Mechatronics course. Solves a dual-maze problem: line maze (IR sensors + PID) then wall maze (ultrasonic sensors + PID), with automatic transition detection. The firmware is a single monolithic Arduino sketch at `MazeRobot/MazeRobot.ino`, plus `PlaceNet.h` and its generated weights, and `RunLog.h`.
 
 ## Build & Upload
 
@@ -15,6 +15,7 @@ Arduino UNO R4 WiFi-based maze-solving robot for UCF Mechatronics course. Solves
 - **Tests:** `test/run.sh` builds the real sketch for your computer (needs only a C++ compiler) and checks its decisions against scripted sensor readings: stuck check, junctions, exit, dead end, IR calibration, low battery, expander restart. It has no physics
 - **Simulator:** `sim/run.py` drives the real sketch around virtual mazes (`sim/mazes/*.txt`), prints pass or fail per scenario and writes `sim/out/replay.html`. It exits with 1 if any scenario fails, and many do. The causes are mixed: firmware logic (no search for a lost line, a rare false exit while scraping along a wall at an angle), constants that do not suit that maze (`KP_LINE` on 20 cm bends), timed turns that end short or long (40 cm corridors leave little room for that) and results that depend on a guessed setting. Vary the settings before blaming the sketch. Robot shape comes from the CAD; speed, motor lag, turn rate and sensor noise are guesses (settings block in `sim/sim.cpp`), so PID gains and turn timing are still verified via serial debug output and physical testing. Don't tune the simulator to make a scenario pass
 - **Place network:** `MazeRobot/PlaceNet.h` guesses where the robot is from the last 8 distance readings. It only advises: nothing may drive by it until it has proved itself on the robot. `ml/train.py` (numpy) trains it in the simulator and generates `PlaceWeights.h` and `ml/BoardCheck/cases.h`; don't edit those. Train again after changing `PLACE_EVERY_MS`, the sensor positions or how `dist[]` is read. Don't tune anything on `ml/train.py score`: `sim/mazes/` is its exam. Tuned distance limits score about as well, so don't add network features without comparing with them
+- **Run log:** `MazeRobot/RunLog.h` has the row layout and its text form. `logRun()` fills the log in memory while driving; `serveRunLog()` serves it over Wi-Fi (Section 12). **Wi-Fi only in `STATE_ERROR` and `STATE_EXIT_FOUND`:** every `WiFiS3` call blocks, for up to 10 s if the radio does not answer. The network has no password (this repo is public), so never act on what a visitor sends. Keep at least 12,000 bytes "left for local variables" in the build report: 9,216 of them are the core's heap and stack
 - **CI:** `.github/workflows/build.yml` compiles the sketch for `arduino:renesas_uno:unor4wifi` on every PR and reports flash/SRAM usage. Reproduce locally with:
   ```
   arduino-cli compile --fqbn arduino:renesas_uno:unor4wifi --warnings all MazeRobot
@@ -39,7 +40,7 @@ Arduino UNO R4 WiFi-based maze-solving robot for UCF Mechatronics course. Solves
 | 9 | Line following — weighted centroid PID control |
 | 10 | Wall following — dynamic wall selection, junction/dead-end handling |
 | 11 | State transitions — mode switch logic, exit detection |
-| 12 | Error/battery/stuck detection — safety systems and watchdog |
+| 12 | Error/battery/stuck detection — safety systems and watchdog, and the run log |
 | 13 | `setup()` and `loop()` — initialization and state dispatch |
 
 ### State machine
