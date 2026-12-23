@@ -1,6 +1,6 @@
 # Custom Shield PCB Spec
 
-Status: **draft, nothing drawn or ordered yet.** Section 9 lists what to confirm first.
+Status: **V1.1 is drawn in Fusion, nothing ordered yet.** Its files are in [hardware/shield/](../hardware/shield/). Section 9 lists what to confirm first.
 
 A custom two-layer shield that replaces the hand-wired proto shield in [SHIELD_BUILD.md](SHIELD_BUILD.md). The circuit and the pin map stay the same, and the firmware needs no changes.
 
@@ -52,8 +52,8 @@ Every sensor connector is a 1×4, 2.54 mm vertical male header **in the same pin
 
 | Net | Connects |
 |---|---|
-| +5V | UNO 5V pin, J1–J11 pin 1, J13.1 |
-| GND | UNO GND (all three pins), J1–J3 pin 4, J4–J11 pin 2, J13.2, J14.2, J15.1, IC1 VSS/A0/A1/A2, R2, R5, R6, C1, C6 |
+| +5V | UNO 5V pin, J1–J11 pin 1, J13.1, C7 |
+| GND | UNO GND (all three pins), J1–J3 pin 4, J4–J11 pin 2, J13.2, J14.2, J15.1, IC1 VSS/A0/A1/A2, R2, R5, R6, C1, C6, C7 |
 | VBAT | J14.1, UNO VIN, R1 |
 | BATTERY | R1, R2, C6, UNO A4 |
 | 3V3_QWIIC | J15.2, IC1 VDD, IC1 RESET, R3, R4, C1 |
@@ -72,6 +72,7 @@ Rules that are easy to get wrong:
 - **Take +5V from the 5V pin, not IOREF.** Leave IOREF, RESET, AREF, 3V3 and the spare pins unconnected.
 - **No motor current on this board.** The battery and motor grounds meet at the L298N GND terminal. Only logic and sense current returns through J13 and J14.
 - **The L298N's 5V-EN, ENA and ENB jumpers must be off.** Its +5V terminal is an input here. With 5V-EN fitted, its regulator fights the UNO's.
+- **Never use the UNO's DC jack while the battery is connected.** The jack is wired to VIN, which J14 feeds, so an adapter there would feed straight into the pack. The board prints a warning above the jack. Tape over the jack too.
 
 ## 4. Parts
 
@@ -86,6 +87,7 @@ Through-hole except J15. Reference names match the project schematic.
 | R5, R6 | 10 kΩ | ENA, ENB pull-downs, keep the motors off while the UNO resets |
 | C1 | 100 nF ceramic | IC1 decoupling, within 5 mm of VDD |
 | C6 | 100 nF ceramic | A4 to GND filter, close to the A4 pin |
+| C7 | 22 µF electrolytic, 16 V or more, 5 mm wide | +5V reservoir for the sensors and the L298N logic |
 
 **R1 must match the firmware.** The sketch in this repo uses 56 kΩ with the R4's internal 1.43 V reference, as the CAD schematic does. Firmware up to v2.0.0 used 30 kΩ with the ADC's 5 V reference.
 
@@ -139,6 +141,10 @@ Leave at least 0.3 mm between neighbouring 1×4 housings, which are about 10.2 m
 |---|---|
 | Board | 2-layer FR-4, 1.6 mm, 1 oz copper, lead-free finish |
 | Signal tracks | 0.25 mm or wider, 0.2 mm clearance or more |
+| Tracks to pads | 0.35 mm or more (hand soldering); +5V and VBAT tracks 0.5 mm or more from other pads |
+| J14 holes | 1.5 mm drill, 3.0 mm pad |
+| Reset button | 5 mm hole at (6.3, 49.5), which leaves 1.3 mm of board beside it |
+| UNO ESP32 header | No through-hole leads over x 14.7–22.8, y 39.2–44.8 |
 | +5V and VBAT tracks | 1.0 mm or wider (about 0.4 A each) |
 | Ground | Pour on both layers, joined with vias, unbroken under SDA1/SCL1 |
 | SDA1/SCL1 | Short, and away from the ENA/ENB PWM tracks |
@@ -146,10 +152,12 @@ Leave at least 0.3 mm between neighbouring 1×4 housings, which are about 10.2 m
 
 Silkscreen:
 
-- Each connector: its name (such as `US FRONT` or `ENC LF`), every pin's function, and a pin 1 mark. Pin 1 also gets a square pad.
-- J14: `VBAT +` and `GND -`, with `8.4V MAX`.
+- Each connector: its name (such as `US FRONT` or `ENC LF`), every pin's function, and a pin 1 mark. Pin 1 also gets a square pad. The names of J1–J3 are nearer to J8–J10, so each has an arrow to its own connector.
+- J14: `VBAT+` and `8.4V MAX` past the end nearest the DC jack, `GND-` and `J14 BATTERY` past the other end. The terminal block hides anything printed under it.
+- Above the DC jack: `DO NOT USE UNO DC JACK WITH BATTERY`.
 - Near J12: `REMOVE 5V-EN, ENA, ENB JUMPERS`.
 - `UNO R4 WIFI ONLY`, the board version and the date.
+- Underside: `UNO HEADERS THIS SIDE`, mirrored.
 
 ## 8. Checks
 
@@ -164,7 +172,7 @@ Silkscreen:
 
 1. Unpowered and off the UNO, check that none of +5V, 3V3_QWIIC, VBAT and GND is shorted to another.
 2. On the UNO with nothing else plugged in, power from USB. Check +5V on pin 1 and GND on the right pin of J1–J11, and 3.3 V at IC1 VDD. The firmware shows its low-battery error on USB alone, because A4 reads 0 V. That is expected.
-3. Connect the battery at J14 with the wheels off the ground. A4 should read about 0.15 of the battery voltage, or 1.27 V at 8.4 V.
+3. Tape over the UNO's DC jack, then connect the battery at J14 with the wheels off the ground. A4 should read about 0.15 of the battery voltage, or 1.27 V at 8.4 V.
 4. Boot the firmware. No error state means the MCP23008 answered, the encoder interrupts were granted and the battery reads above the cutoff.
 5. Hold the UNO in reset. The motors must stay off.
 6. Plug in one sensor at a time and check it in the serial debug output. Then check each motor side's direction.
