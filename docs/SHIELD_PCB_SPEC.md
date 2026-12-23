@@ -141,7 +141,7 @@ Leave at least 0.3 mm between neighbouring 1×4 housings, which are about 10.2 m
 |---|---|
 | Board | 2-layer FR-4, 1.6 mm, 1 oz copper, lead-free finish |
 | Signal tracks | 0.25 mm or wider, 0.2 mm clearance or more |
-| Tracks to pads | 0.3 mm or more (hand soldering); +5V and VBAT tracks 0.45 mm or more from other pads |
+| Tracks to pads | 0.35 mm or more (hand soldering); +5V and VBAT tracks 0.5 mm or more from other pads |
 | J14 holes | 1.5 mm drill, 3.0 mm pad |
 | Reset button | 5 mm hole at (6.3, 49.5), which leaves 1.3 mm of board beside it |
 | UNO ESP32 header | No through-hole leads over x 14.7–22.8, y 39.2–44.8 |

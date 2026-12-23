@@ -107,7 +107,7 @@ def check(wires, vias):
         note('edge', edge(a, b) - w / 2, 0.5, n, a, b)
         for p in PADS:
             if p[2] != n and (p[4] or l == 0):
-                note('power to pad' if n in PAD_GAP else 'track to pad', pad_seg(p, a, b) - w / 2, PAD_GAP.get(n, 0.35) - 0.05, n, p[:2])
+                note('power to pad' if n in PAD_GAP else 'track to pad', pad_seg(p, a, b) - w / 2, PAD_GAP.get(n, 0.35), n, p[:2])
         for m, k, u, c, d in wires[:i]:
             if m != n and k == l:
                 note('track to track', seg_seg(a, b, c, d) - w / 2 - u / 2, 0.2, n, m, a, c)
