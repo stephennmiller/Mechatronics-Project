@@ -36,6 +36,7 @@ This project implements a maze-solving robot using an Arduino UNO R4 WiFi. The r
 | 1 | 8V battery pack (e.g., 6xAA or 2S LiPo) | Power supply | Must supply enough current for 4 motors + logic; the battery monitor reads up to 9.4 V |
 | 1 | Fuse, 5x20 mm, 3.15 A slow-blow + in-line holder | Short-circuit protection | On the battery's positive lead, before the switch |
 | 1 | Power switch, 5 A at 28 V DC or more | Main power | Check the DC rating; many small toggles are rated for AC only |
+| 1 | 1N5408 rectifier diode (3 A, 200 A surge) | Reverse-polarity protection for the L298N | Across the battery wires, after the fuse and switch; banded end to positive |
 | 4 | Ceramic capacitors, 100 nF, 50 V | Motor noise suppression | One soldered across each motor's tabs |
 | 2 | Resistors for voltage divider, 56k + 10k | Battery monitoring | Scale the pack down to under 1.43 V for analog pin A4; on the shield, with 100 nF from A4 to GND |
 | 1 | Robot chassis / frame | Structure | Must fit 4 motors, sensors, and the UNO R4 |
@@ -57,6 +58,7 @@ This project implements a maze-solving robot using an Arduino UNO R4 WiFi. The r
 
 - Connect the L298N's `VCC` to the battery pack positive terminal (through the fuse, then the power switch)
 - Connect the L298N's `GND` to common ground (shared with Arduino GND)
+- Connect the 1N5408 across the L298N's `VCC` and `GND` wires, on the L298N side of the switch, with its **banded end to `VCC`**. If the battery is ever reversed, the diode conducts and blows the fuse. Fitted backwards it shorts the battery, so check the band before switching on. Don't put it in series: its voltage drop could take `VIN` below the UNO's 6 V minimum
 - Remove the L298N's `5V-EN` jumper. Its `5V` terminal is then an input: feed it from the UNO's 5V pin, and feed the UNO's `VIN` from the battery, after the power switch. Never power the UNO from the L298N's `5V` terminal; two regulators would fight on one rail
 - Two TT motors per channel can draw ~2 A at stall, the L298N's per-channel limit. The firmware backs off when a side driven at `STALL_MIN_PWM` or more has no encoder edges for `STALL_TIMEOUT_MS`; slower stalls are not caught, so don't hold the robot stalled
 - The ENA/ENB jumpers must be **removed** — the PWM pins replace them

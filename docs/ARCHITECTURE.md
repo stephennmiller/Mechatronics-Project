@@ -34,7 +34,7 @@ stateDiagram-v2
 
 Each iteration of `loop()` follows these steps. Once the robot has stopped (`ERROR_STATE` or `EXIT_FOUND`) it only serves the run log (see below).
 
-1. **Check battery** -- every 500 ms, read the voltage divider on A4 against the internal 1.43 V reference and enter `ERROR_STATE` if the average of 8 samples falls below `VOLTAGE_THRESHOLD`.
+1. **Check battery** -- every 500 ms, read the voltage divider on A4 against the internal 1.43 V reference (average of 8 samples). Enter `ERROR_STATE` after `BATT_LOW_READS` (4) readings in a row below `VOLTAGE_THRESHOLD`, so a dip from motor current does not end the run. A low first reading after a reset, with the motors still off, is enough by itself.
 2. **Read all sensors** -- sample the 4 IR reflectance sensors (`readIRSensors()`) and one ultrasonic sensor per cycle with EMA filtering (`readUltrasonicSensors()`), then note them in the run log (`logRun()`).
 3. **Check stuck** -- if in `LINE_FOLLOWING` or `WALL_FOLLOWING`, compare current filtered distances against a stored snapshot. If nothing has changed by more than 2.0 cm for 3000 ms (and, with nothing in range ahead, the wheels are not turning), trigger recovery or escalate to `ERROR_STATE`. A wheel stall or an overlong turn triggers the same recovery.
 4. **Execute current state's logic** -- a `switch` on `currentState` dispatches to the appropriate handler (e.g., `followLine()`, `followWall()`, timer checks).

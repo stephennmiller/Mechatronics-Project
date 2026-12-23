@@ -10,7 +10,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Wiring (README):** a 1N5408 diode across the battery wires, after the fuse and switch, protects the L298N from a reversed battery by blowing the fuse. The UNO already has its own protection on `VIN`
 - Run log over Wi-Fi: after a finish or a fault the robot opens the network `MazeRobot` and serves the last 80 s or so of the run, the reason for the stop and the run's statistics at `http://192.168.4.1` (`RUN_LOG_ROWS`, `RUN_LOG_EVERY_MS` and `RUN_LOG_WIFI`, Section 3). The robot does not use Wi-Fi while it drives. The statistics are also printed over serial. On a bare UNO R4 WiFi a full log reaches a phone complete, in 2.3 s. Not tried on the moving robot ([#8](https://github.com/stephennmiller/Mechatronics-Project/issues/8))
+
+### Changed
+
+- A direction change now also writes the MCP23008's direction register, one more I2C write. Unchanged directions still send nothing
+
+### Fixed
+
+- One low battery reading no longer ends the run. Motor current in a turn or a stall pulls the pack down for a moment, so the robot now stops only after `BATT_LOW_READS` (Section 3, 4) readings in a row below `VOLTAGE_THRESHOLD`, which takes 1.5-2 s. A low first reading at startup, with the motors still off, stops it at once as before
+- After a brief loss of its 3.3 V, the MCP23008 came back with all pins as inputs but still answered, so the motors stayed dead with no expander error. They now work again at the next direction change
 
 ## [v3.0.1](https://github.com/stephennmiller/Mechatronics-Project/releases/tag/v3.0.1) - 2026-12-22 ([#57](https://github.com/stephennmiller/Mechatronics-Project/pull/57))
 
