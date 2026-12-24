@@ -86,7 +86,7 @@ bool checkStuck();
 // saving ~2KB flash and eliminating serial blocking delays.
 //
 // Use 115200 baud in the Serial Monitor to view output.
-// Debug messages are throttled to every 200ms to avoid
+// Debug messages are throttled (DEBUG_PRINT_MS, Section 3) to avoid
 // flooding the serial buffer and slowing down the loop.
 // =====================================================
 #define DEBUG
@@ -328,6 +328,9 @@ static_assert(8.4 * DIVIDER_R2 / (DIVIDER_R1 + DIVIDER_R2) < BATT_VREF, "Divider
 #define RUN_LOG_ROWS        400   // About 80 s
 #define RUN_LOG_EVERY_MS    200   // A change of state adds a row at once
 #define RUN_LOG_WIFI "MazeRobot"  // Network the robot opens after it has stopped. No password: the log is read-only
+
+// -- Debug Output --
+#define DEBUG_PRINT_MS      200   // Time between LINE and WALL debug lines. Odometry has its own: ENC_DEBUG_MS
 
 // =====================================================
 // SECTION 4: TYPE DEFINITIONS
@@ -1261,10 +1264,10 @@ void followLine() {
   int rightSpeed = constrain(BASE_SPEED - (int)output, LINE_MIN_SPEED, 255);
   driveTank(leftSpeed, rightSpeed);
 
-  // Throttled debug output (every 200ms to avoid serial flooding)
+  // Throttled debug output (avoids serial flooding)
   #ifdef DEBUG
     static unsigned long lastLinePrint = 0;
-    if (millis() - lastLinePrint > 200) {
+    if (millis() - lastLinePrint > DEBUG_PRINT_MS) {
       Serial.print("LINE pos="); Serial.print(pos, 1);
       Serial.print(" err=");     Serial.print(error, 1);
       Serial.print(" out=");     Serial.print(output, 0);
@@ -1461,10 +1464,10 @@ void followWall() {
   int rightSpeed = constrain(speed - (int)output, 0, 255);
   driveTank(leftSpeed, rightSpeed);
 
-  // Throttled debug output (every 200ms)
+  // Throttled debug output
   #ifdef DEBUG
     static unsigned long lastWallPrint = 0;
-    if (millis() - lastWallPrint > 200) {
+    if (millis() - lastWallPrint > DEBUG_PRINT_MS) {
       Serial.print("WALL ");    Serial.print(followRightWall ? "R" : "L");
       Serial.print(" l=");      Serial.print(left, 0);
       Serial.print(" r=");      Serial.print(right, 0);

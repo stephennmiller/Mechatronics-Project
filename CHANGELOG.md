@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - CI now runs `test/run.sh` before it compiles, so a PR that breaks a tested decision fails `Build`. The Claude review prompt no longer says there are no tests
 - A direction change now also writes the MCP23008's direction register, one more I2C write. Unchanged directions still send nothing
+- The time between line and wall debug prints is now `DEBUG_PRINT_MS` in Section 3, still 200 ms ([#47](https://github.com/stephennmiller/Mechatronics-Project/issues/47))
 
 ### Fixed
 
