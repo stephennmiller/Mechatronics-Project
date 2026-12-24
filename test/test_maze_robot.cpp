@@ -918,6 +918,56 @@ void motorsStopBeforeAnythingIsPrinted() {
   CHECK(printsAtStop == before);
 }
 
+// --- Encoder ticks after a stop ---
+// The scripted wheels stop dead, so these tests make the edges of a rolling wheel themselves.
+void roll(int edges, int msApart) {  // both sides; one edge on each front wheel at a time
+  for (int i = 0; i < edges; i++) {
+    tick(msApart * 1000);
+    isrOnPin[PIN_ENC_LF]();
+    isrOnPin[PIN_ENC_RF]();
+    encoderUpdate();
+  }
+}
+void standStill(int ms) {
+  for (int i = 0; i < ms; i += 50) { tick(50000); encoderUpdate(); }
+}
+
+void coastingTicksKeepTheirDirection() {
+  boot();
+  driveTank(-TURN_SPEED, TURN_SPEED);
+  tick(200000);
+  driveStop();
+  int32_t left = encCount[0], right = encCount[2];
+  roll(3, 40);
+  CHECK(encCount[0] == left - 3);
+  CHECK(encCount[2] == right + 3);
+}
+
+void brakingTicksAreCounted() {
+  boot();
+  driveTank(BASE_SPEED, BASE_SPEED);
+  tick(200000);
+  driveBrake();
+  int32_t left = encCount[0];
+  roll(2, 40);
+  CHECK(encCount[0] == left + 2);
+}
+
+void robotMovedByHandIsNotCounted() {
+  boot();
+  driveTank(BASE_SPEED, BASE_SPEED);
+  tick(200000);
+  driveStop();
+  roll(2, 40);
+  int32_t stopped = encCount[0];
+  standStill(1000);
+  roll(5, 40);
+  CHECK(encCount[0] == stopped);
+  driveTank(BASE_SPEED, BASE_SPEED);
+  roll(2, 150);  // a slow start is still driving
+  CHECK(encCount[0] > stopped);
+}
+
 void rowShowsWhatTheRobotKnows() {  // a different value in every column, so a swap shows
   boot();
   dist[US_FRONT] = 11; dist[US_LEFT] = 22; dist[US_RIGHT] = 33;
@@ -1122,6 +1172,7 @@ const struct { const char* name; void (*run)(); } tests[] = {
   TEST(unansweredDirectionRegisterWriteStopsTheRobot), TEST(drivingStraightOnSendsNothingToTheExpander),
   TEST(runIsLoggedFiveTimesASecond), TEST(stateChangeIsLoggedAtOnce), TEST(lastRowShowsTheMomentBeforeTheStop),
   TEST(motorsStopBeforeAnythingIsPrinted), TEST(rowShowsWhatTheRobotKnows), TEST(statesAreNamedRight),
+  TEST(coastingTicksKeepTheirDirection), TEST(brakingTicksAreCounted), TEST(robotMovedByHandIsNotCounted),
   TEST(statsTextIsRight), TEST(runTimeLeavesOutCalibration), TEST(wallSwitchesAreCounted),
   TEST(longRunKeepsTheNewestRows), TEST(statsAreCounted),
   TEST(wifiStaysOffWhileDriving), TEST(exitLogIsServed), TEST(fullLogIsServedWhole), TEST(setupFaultIsServed),

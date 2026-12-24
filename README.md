@@ -99,7 +99,7 @@ This project implements a maze-solving robot using an Arduino UNO R4 WiFi. The r
 
 - Power from 5V; `DO` to the pin above, `AO` unused
 - The interrupt pins come from the UNO R4 core 1.5.3 pin table (`variants/UNOWIFIR4/pinmux.inc`); Arduino's documentation lists only D2/D3. `setup()` enters the error state if any encoder pin is refused an interrupt
-- `encoderUpdate()` gives signed ticks (`odomTicks[]`) and speed in mm/s (`odomSpeedMmS[]`) per side every 100 ms. The disks give no direction, so each edge takes the sign of that side's motor command at that moment
+- `encoderUpdate()` gives signed ticks (`odomTicks[]`) and speed in mm/s (`odomSpeedMmS[]`) per side every 100 ms. The disks give no direction, so each edge takes the sign of that side's last motor command, also while the wheels roll on after a stop
 
 **Status display (no wiring):**
 

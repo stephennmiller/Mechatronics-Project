@@ -303,7 +303,7 @@ int selfCheck() {
   drive(150, 150, 2000);
   near("2 s at PWM 150, mm forward", pose.x, 674, 5);  // the slow start and the coast cancel out
   near("  and mm sideways", pose.y, 0, 0.1);
-  near("  encoder distance, mm", (encCount[0] - ticks) * MM_PER_TICK, 647, 15);  // the sketch ignores the 27 mm coast
+  near("  encoder distance, mm", (encCount[0] - ticks) * MM_PER_TICK, 674, 15);  // the 27 mm coast included
   place(0, 0, 0);
   drive(-110, -110, 200);
   near("backing up 0.2 s at PWM 110, mm", pose.x, -49, 2);

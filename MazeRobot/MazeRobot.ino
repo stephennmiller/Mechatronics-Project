@@ -482,7 +482,7 @@ struct Motor {
 // traffic at all.
 uint8_t expOut = 0;
 bool expOk = false;
-volatile int8_t sideDir[NUM_MOTORS] = {0, 0};  // Last commanded direction per side (+1/-1/0); read by the encoder ISRs
+volatile int8_t sideDir[NUM_MOTORS] = {0, 0};  // Last direction each side was driven (+1/-1), 0 once it has stopped rolling; read by the encoder ISRs
 uint8_t sidePwm[NUM_MOTORS] = {0, 0};          // PWM actually written per side; read by the stall check
 
 bool expWriteReg(uint8_t reg, uint8_t val) {
@@ -554,8 +554,7 @@ void motorSet(const Motor* m, int speed) {
     // Coast: both direction bits LOW, no PWM
     analogWrite(m->enablePin, 0);
     motorDir(m, LOW, LOW);
-    sidePwm[m->side] = 0;
-    sideDir[m->side] = 0;
+    sidePwm[m->side] = 0;   // sideDir stays: the wheels roll on (see encoderUpdate())
   }
 }
 
@@ -566,7 +565,6 @@ void motorSet(const Motor* m, int speed) {
 void motorBrake(const Motor* m) {
   analogWrite(m->enablePin, motorDir(m, HIGH, HIGH) ? 255 : 0);
   sidePwm[m->side] = 0;   // Shorted brake: no supply current to stall
-  sideDir[m->side] = 0;
 }
 
 // --- Non-Blocking Timer ---
@@ -701,9 +699,11 @@ Motor motorR = { PIN_ENB, EXP_IN3, EXP_IN4, 1, TRIM_RIGHT };   // Right side
 Motor* allMotors[] = { &motorL, &motorR };                      // Array for batch ops
 
 // --- Wheel encoders ---
-// The slot disks give no direction, so each ISR adds its side's commanded
-// direction (sideDir) at the moment of the edge: a reversal mid-window is
-// signed correctly. Ticks while coasting after a stop (sideDir 0) are not counted.
+// The slot disks give no direction, so each ISR adds the direction its side was
+// last driven (sideDir) at the moment of the edge. After a stop that goes on until
+// the wheels have stopped rolling (see encoderUpdate()).
+// shortcut: a reversal counts the new direction at once, though the wheels still roll the old
+// way for a moment (16-22 mm short in the simulator); quadrature encoders if that matters.
 const uint8_t encPins[4] = { PIN_ENC_LF, PIN_ENC_LR, PIN_ENC_RF, PIN_ENC_RR };
 volatile int32_t encCount[4] = {0, 0, 0, 0};  // Signed running total per wheel
 volatile uint16_t encEdges[NUM_MOTORS] = {0, 0};  // Unsigned edge count per side, for the stall check (wraps; only change matters)
@@ -2068,6 +2068,8 @@ unsigned long irNoiseSeed() {
 
 // encoderUpdate: every ENC_SPEED_WINDOW_MS, turn the signed edge totals into
 // per-side ticks and speed. Each side is the mean of its two wheels.
+// A side with its motor off and no edge for a whole window has stopped rolling:
+// edges after that are a hand moving the robot, and are not counted.
 void encoderUpdate() {
   static int32_t lastSum[NUM_MOTORS] = {0, 0};
   static unsigned long lastMs = 0;
@@ -2081,6 +2083,7 @@ void encoderUpdate() {
     int32_t sum = snap[2 * side] + snap[2 * side + 1];
     odomTicks[side] = sum / 2;  // From the totals, so the halving never accumulates rounding
     odomSpeedMmS[side] = (sum - lastSum[side]) * 0.5f * MM_PER_TICK * 1000.0f / (now - lastMs);
+    if (sidePwm[side] == 0 && sum == lastSum[side]) sideDir[side] = 0;
     lastSum[side] = sum;
   }
   lastMs = now;
