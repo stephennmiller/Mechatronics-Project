@@ -58,7 +58,7 @@ Any state → ERROR_STATE or EXIT_FOUND (terminal)
 - **Isolated PID controllers:** Separate instances for line and wall modes with two-layer anti-windup (integral clamping + conditional integration)
 - **EMA filtering:** Ultrasonic distances smoothed with alpha=0.3
 - **Sensor scheduling:** Front ultrasonic every cycle; left/right alternate per cycle
-- **Debug throttling:** Serial output limited to 200ms intervals to prevent flooding
+- **Debug throttling:** Serial output limited to 200ms intervals (`DEBUG_PRINT_MS`) to prevent flooding
 
 ## Important Conventions
 
