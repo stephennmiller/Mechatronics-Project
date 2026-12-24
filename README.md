@@ -142,14 +142,15 @@ Two GitHub Actions workflows run on every pull request:
 
 | Workflow | What it does |
 | --- | --- |
-| `Build` | Compiles the sketch for `arduino:renesas_uno:unor4wifi` with `--warnings all` and posts flash/SRAM usage to the run summary. |
+| `Build` | Runs `test/run.sh`, then compiles the sketch for `arduino:renesas_uno:unor4wifi` with `--warnings all` and posts flash/SRAM usage to the run summary. |
 | `Claude Review` | Reviews the diff for embedded-specific problems — SRAM pressure, `millis()` rollover, 16-bit `int` overflow, blocking calls in `loop()`. |
 
-A green `Build` means the sketch compiles; it does not verify any robot behavior. That still requires the hardware.
+A green `Build` means the sketch compiles and its decisions pass the scripted tests. PID gains, turn timing and the wiring still need the hardware.
 
-To run the same compile locally:
+To run the same checks locally:
 
 ```
+test/run.sh
 arduino-cli core install arduino:renesas_uno@1.5.3
 arduino-cli lib install NewPing@1.9.7
 arduino-cli compile --fqbn arduino:renesas_uno:unor4wifi --warnings all MazeRobot
