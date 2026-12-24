@@ -32,6 +32,7 @@ uint8_t latch, inputs = 0xFF;    // the expander's OLAT and IODIR (1 = input) re
 uint8_t directionBits;           // what its pins drive
 void (*isrOnPin[20])();
 double edgeDebt[2];
+int rollOn[2];                   // slots each wheel still turns once its motor is off, 33 a second
 
 unsigned long nowUs() { return clockUs; }
 
@@ -41,10 +42,13 @@ void tick(unsigned long us) {
   for (int side = 0; side < 2; side++) {
     int dir = (directionBits >> (2 * side)) & 3;  // 1 forward, 2 backward, 0 or 3 not driven
     bool turning = pwm[side] >= 60 && (dir == 1 || dir == 2) && !jammed[side];
-    if (!turning) continue;
-    edgeDebt[side] += us * 1e-6 * pwm[side] * 33.0 / BASE_SPEED;  // about 33 slots/s per wheel at BASE_SPEED
-    for (; edgeDebt[side] >= 1; edgeDebt[side] -= 1)
+    if (!turning && !rollOn[side]) continue;
+    edgeDebt[side] += us * 1e-6 * (turning ? pwm[side] * 33.0 / BASE_SPEED : 33);  // about 33 slots/s per wheel at BASE_SPEED
+    for (; edgeDebt[side] >= 1 && (turning || rollOn[side]); edgeDebt[side] -= 1) {
+      if (!turning) rollOn[side]--;
       for (int pin : encoderPins[side]) if (isrOnPin[pin]) isrOnPin[pin]();
+    }
+    if (!turning && !rollOn[side]) edgeDebt[side] = 0;
   }
 }
 
@@ -968,6 +972,37 @@ void robotMovedByHandIsNotCounted() {
   CHECK(encCount[0] > stopped);
 }
 
+// After the final stop loop() no longer navigates, so these go through loop() from start to end.
+// Every edge so far was forward, so the distance is right if it equals the edges per wheel.
+void finalCoastIsCountedThenNothingElse() {
+  int32_t stopped = odomTicks[0];
+  CHECK(stopped > 0 && stopped == encEdges[0] / 2);
+  for (int& slots : rollOn) slots = 20;
+  runFor(1000);  // carried away by hand
+  CHECK(rollOn[0] == 0 && odomTicks[0] == stopped);
+}
+
+void coastAfterAnErrorIsCounted() {
+  boot();
+  runFor(1000);
+  packVolts = 6;
+  for (int& slots : rollOn) slots = 5;
+  CHECK(runUntil(STATE_ERROR, 5000) >= 0);
+  runFor(1500);
+  CHECK(rollOn[0] == 0);
+  finalCoastIsCountedThenNothingElse();
+}
+
+void coastAtTheExitIsCounted() {
+  bootIntoCorridor(CLEAR);
+  walls(CLEAR, 150, 150);
+  for (int& slots : rollOn) slots = 5;
+  CHECK(runUntil(STATE_EXIT_FOUND, 4000) >= 0);
+  runFor(1500);
+  CHECK(rollOn[0] == 0);
+  finalCoastIsCountedThenNothingElse();
+}
+
 void rowShowsWhatTheRobotKnows() {  // a different value in every column, so a swap shows
   boot();
   dist[US_FRONT] = 11; dist[US_LEFT] = 22; dist[US_RIGHT] = 33;
@@ -1102,6 +1137,7 @@ void noAccessPointIsTriedOnce() {
 void silentVisitorDoesNotBlockTheNext() {
   boot();
   enterErrorState("x");
+  step();  // opens the network
   wifiVisitor = true;  // connects, sends nothing
   unsigned long t = millis();
   step();
@@ -1173,6 +1209,7 @@ const struct { const char* name; void (*run)(); } tests[] = {
   TEST(runIsLoggedFiveTimesASecond), TEST(stateChangeIsLoggedAtOnce), TEST(lastRowShowsTheMomentBeforeTheStop),
   TEST(motorsStopBeforeAnythingIsPrinted), TEST(rowShowsWhatTheRobotKnows), TEST(statesAreNamedRight),
   TEST(coastingTicksKeepTheirDirection), TEST(brakingTicksAreCounted), TEST(robotMovedByHandIsNotCounted),
+  TEST(coastAfterAnErrorIsCounted), TEST(coastAtTheExitIsCounted),
   TEST(statsTextIsRight), TEST(runTimeLeavesOutCalibration), TEST(wallSwitchesAreCounted),
   TEST(longRunKeepsTheNewestRows), TEST(statsAreCounted),
   TEST(wifiStaysOffWhileDriving), TEST(exitLogIsServed), TEST(fullLogIsServedWhole), TEST(setupFaultIsServed),

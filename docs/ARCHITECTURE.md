@@ -78,7 +78,7 @@ For `JUNCTION_COOLDOWN_MS` after the turn starts, new junctions are ignored. Ste
 
 `logRun()` adds a 20-byte row to a ring buffer of `RUN_LOG_ROWS` (400) every `RUN_LOG_EVERY_MS` (200 ms) and at every change of state, so it holds about the last 80 s. When it is full the oldest rows go, because the end of a run explains the stop. It also counts the run's statistics. `noteStop()` adds the last row, before the motors stop, and keeps the reason. It prints nothing, because serial output would delay the stop.
 
-`serveRunLog()` runs only in the two stopped states. The first call prints the statistics and opens the Wi-Fi network; after that each visitor gets the log as a text page, whatever they ask for. `WiFiS3` calls wait for the radio, for up to 10 s if it does not answer, which is why none is made while the motors may run. If the network does not start, the robot does not try again until the next reset.
+`serveRunLog()` runs only in the two stopped states. The first call prints the statistics and opens the Wi-Fi network, but not before `measureFinalCoast()` has counted the distance the wheels roll on, for `FINAL_COAST_MS` (1 s) after the stop. At the exit that second comes before the blink. After that each visitor gets the log as a text page, whatever they ask for. `WiFiS3` calls wait for the radio, for up to 10 s if it does not answer, which is why none is made while the motors may run. If the network does not start, the robot does not try again until the next reset.
 
 ## File Layout
 

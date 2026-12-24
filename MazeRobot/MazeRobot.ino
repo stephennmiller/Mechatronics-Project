@@ -77,6 +77,7 @@ TurnDir getJunctionTurn();
 void startTurn(TurnDir dir, RobotState afterState, unsigned long duration);
 void startBackupAndTurn(TurnDir dir, RobotState afterState, unsigned long turnDuration);
 bool checkStuck();
+void measureFinalCoast();
 
 // =====================================================
 // SECTION 1: DEBUG TOGGLE
@@ -214,6 +215,7 @@ bool checkStuck();
 #define WHEEL_DIAMETER_MM  65.0   // TT motor wheel
 #define ENC_SPEED_WINDOW_MS 100   // Speed is averaged over this window
 #define ENC_DEBUG_MS        500   // Odometry debug print period
+#define FINAL_COAST_MS     1000   // Keep measuring this long after the final stop. At least 2x ENC_DEBUG_MS, so the last ODOM line has the whole distance
 
 // -- Turn Timing (ms) --
 // These depend on motor speed, wheel diameter, and track width.
@@ -1694,6 +1696,7 @@ void serveRunLog() {
   static bool tried = false, up = false;
   if (!tried) {
     tried = true;
+    measureFinalCoast();
     #ifdef DEBUG
       statsLine(logText, sizeof(logText), runStats);
       DEBUG_PRINTLN(logText);
@@ -2097,6 +2100,12 @@ void encoderUpdate() {
   #endif
 }
 
+// measureFinalCoast: after the final stop, count the distance while the wheels roll on.
+// Blocks, so call it only with the motors off for good. Nothing updates the distance after it.
+void measureFinalCoast() {
+  while (millis() - runStats.stopMs < FINAL_COAST_MS) encoderUpdate();
+}
+
 void loop() {
   // --- Stopped for good: only serve the run log ---
   if (currentState == STATE_ERROR || currentState == STATE_EXIT_FOUND) {
@@ -2168,6 +2177,7 @@ void loop() {
         noteStop("Exit found");
         currentState = STATE_EXIT_FOUND;
         driveStop();
+        measureFinalCoast();
         victoryBlink();
       } else {
         followWall();  // May transition to BACKING_UP or TURNING
