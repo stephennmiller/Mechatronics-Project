@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- CI now runs `test/run.sh` before it compiles, so a PR that breaks a tested decision fails `Build`. The Claude review prompt no longer says there are no tests
 - A direction change now also writes the MCP23008's direction register, one more I2C write. Unchanged directions still send nothing
 
 ### Fixed

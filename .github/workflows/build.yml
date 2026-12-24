@@ -1,8 +1,9 @@
 name: Build
 
-# Compiles the sketch for the Arduino UNO R4 WiFi on every PR and every push to
-# main. It does not run test/run.sh, which checks the sketch's decisions on a
-# computer against scripted sensor readings.
+# On every PR and every push to main: runs test/run.sh, which checks the sketch's
+# decisions against scripted sensor readings, then compiles the sketch for the
+# Arduino UNO R4 WiFi. It does not run the simulator (sim/run.py), where many
+# scenarios are known to fail.
 
 on:
   push:
@@ -17,7 +18,7 @@ concurrency:
 
 jobs:
   compile:
-    name: Compile (Arduino UNO R4 WiFi)
+    name: Test and compile (Arduino UNO R4 WiFi)
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -27,6 +28,11 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
+
+      # Needs only the runner's C++ compiler, so it runs before the board core
+      # is installed.
+      - name: Run tests
+        run: test/run.sh
 
       - name: Install arduino-cli
         uses: arduino/setup-arduino-cli@v2

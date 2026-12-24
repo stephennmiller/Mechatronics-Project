@@ -1,9 +1,10 @@
 name: Claude Review
 
 # Reviews every non-draft PR against main. The review prompt is written for
-# this repo specifically -- a single Arduino sketch with no test harness -- so it
-# looks for embedded failure modes (SRAM, millis() rollover, 16-bit int math,
-# blocking calls) rather than the generic web-app checklist.
+# this repo specifically -- a single Arduino sketch, tested on a computer against
+# scripted sensor readings -- so it looks for embedded failure modes (SRAM,
+# millis() rollover, 16-bit int math, blocking calls) rather than the generic
+# web-app checklist.
 #
 # Two setup steps are required before this runs:
 #   1. Install the Claude GitHub App: https://github.com/apps/claude
@@ -113,15 +114,19 @@ jobs:
                 distances were refreshed in the same cycle. Check EMA filter
                 initialization and IR array bounds (4 sensors, A0-A3).
 
-            The Build workflow compiles the sketch on this PR. Check its result
-            with `gh run list` if it has finished; if it is still running, say
-            so rather than guessing.
+            The Build workflow runs test/run.sh and compiles the sketch on this
+            PR. Check its result with `gh run list` if it has finished; if it is
+            still running, say so rather than guessing.
 
             Scope notes:
             - This is firmware. Do NOT raise web-application concerns (SQL
               injection, XSS, authentication, API design).
-            - There is no test harness and no unit tests are expected. Do not
-              ask for them. Verification is compile + physical testing.
+            - test/run.sh checks the sketch's decisions (stuck check, junctions,
+              exit, dead end, IR calibration, low battery, run log) against
+              scripted sensor readings. If the PR changes one of those decisions
+              and no test covers the change, say so.
+            - The tests have no physics. PID gains and turn timing are verified
+              on the robot, so do not ask for tests of them.
             - Comment only on real problems. Use inline comments for specific
               lines and one top-level comment for the summary. If the change
               looks correct, say that plainly instead of manufacturing
