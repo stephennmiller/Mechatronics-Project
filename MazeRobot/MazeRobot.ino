@@ -214,6 +214,8 @@ void measureFinalCoast();
 #define ENC_SLOTS_PER_REV    20   // Slots in the encoder disk (one RISING edge per slot)
 #define WHEEL_DIAMETER_MM  65.0   // TT motor wheel
 #define ENC_SPEED_WINDOW_MS 100   // Speed is averaged over this window
+#define ENC_MIN_REVERSE_PWM  80   // A weaker reverse only slows a wheel that rolls forward (line corrections, LINE_MIN_SPEED), so its ticks stay forward
+static_assert(BACKUP_SPEED >= ENC_MIN_REVERSE_PWM && TURN_SPEED >= ENC_MIN_REVERSE_PWM, "Backing up or turning would count as driving forward");
 #define ENC_DEBUG_MS        500   // Odometry debug print period
 #define FINAL_COAST_MS     1000   // Keep measuring this long after the final stop. At least 2x ENC_DEBUG_MS, so the last ODOM line has the whole distance
 
@@ -487,8 +489,8 @@ struct Motor {
 // traffic at all.
 uint8_t expOut = 0;
 bool expOk = false;
-volatile int8_t sideDir[NUM_MOTORS] = {0, 0};  // Last direction each side was driven (+1/-1), 0 once it has stopped rolling; read by the encoder ISRs
-uint8_t sidePwm[NUM_MOTORS] = {0, 0};          // PWM actually written per side; read by the stall check
+volatile int8_t sideDir[NUM_MOTORS] = {0, 0};  // Direction each side counts in (+1/-1), 0 once it has stopped rolling; read by the encoder ISRs
+int16_t sidePwm[NUM_MOTORS] = {0, 0};          // PWM actually written per side, negative = reverse; read by the stall check and the run log
 
 bool expWriteReg(uint8_t reg, uint8_t val) {
   Wire1.beginTransmission(EXP_ADDR);
@@ -553,8 +555,8 @@ void motorSet(const Motor* m, int speed) {
   } else if (adjustedSpeed < 0) {
     ok = motorDir(m, LOW, HIGH);
     analogWrite(m->enablePin, ok ? -adjustedSpeed : 0);  // analogWrite takes positive value
-    sidePwm[m->side] = ok ? -adjustedSpeed : 0;
-    sideDir[m->side] = -1;
+    sidePwm[m->side] = ok ? adjustedSpeed : 0;
+    if (speed <= -ENC_MIN_REVERSE_PWM) sideDir[m->side] = -1;
   } else {
     // Coast: both direction bits LOW, no PWM
     analogWrite(m->enablePin, 0);
@@ -705,7 +707,7 @@ Motor* allMotors[] = { &motorL, &motorR };                      // Array for bat
 
 // --- Wheel encoders ---
 // The slot disks give no direction, so each ISR adds the direction its side was
-// last driven (sideDir) at the moment of the edge. After a stop that goes on until
+// last driven (sideDir, see motorSet()) at the moment of the edge. After a stop that goes on until
 // the wheels have stopped rolling (see encoderUpdate()).
 // shortcut: a reversal counts the new direction at once, though the wheels still roll the old
 // way for a moment (16-22 mm short in the simulator); quadrature encoders if that matters.
@@ -1646,7 +1648,7 @@ void addLogRow() {
   for (uint8_t i = 0; i < NUM_US_SENSORS; i++) r.dist[i] = (uint8_t)dist[i];
   for (uint8_t i = 0; i < NUM_MOTORS; i++) {
     r.mmS[i] = (int16_t)odomSpeedMmS[i];
-    r.pwm[i] = sidePwm[i] * sideDir[i];
+    r.pwm[i] = sidePwm[i];
   }
   r.pid = (int16_t)lastPidOutput;
   r.tape = 0;
@@ -1802,7 +1804,7 @@ bool wheelStalled() {
   bool stalled = false;
   for (uint8_t side = 0; side < NUM_MOTORS; side++) {
     uint16_t edges = encEdges[side];  // 16-bit read is atomic on the RA4M1
-    if (!primed || sidePwm[side] < STALL_MIN_PWM || edges != lastEdges[side]) {
+    if (!primed || abs(sidePwm[side]) < STALL_MIN_PWM || edges != lastEdges[side]) {
       lastEdges[side] = edges;
       quietSince[side] = now;
     } else if (now - quietSince[side] >= STALL_TIMEOUT_MS) {
@@ -2076,6 +2078,8 @@ unsigned long irNoiseSeed() {
 // per-side ticks and speed. Each side is the mean of its two wheels.
 // A side with its motor off and no edge for a whole window has stopped rolling:
 // edges after that are a hand moving the robot, and are not counted.
+// Also adds up how far the middle of the robot has driven in each maze: reversing
+// adds to it, and in a spin the two sides cancel out.
 void encoderUpdate() {
   static int32_t lastSum[NUM_MOTORS] = {0, 0};
   static unsigned long lastMs = 0;
@@ -2085,14 +2089,18 @@ void encoderUpdate() {
   noInterrupts();
   for (int i = 0; i < 4; i++) snap[i] = encCount[i];
   interrupts();
+  int32_t edges = 0;  // In this window, all four wheels together
   for (int side = 0; side < NUM_MOTORS; side++) {
     int32_t sum = snap[2 * side] + snap[2 * side + 1];
+    edges += sum - lastSum[side];
     odomTicks[side] = sum / 2;  // From the totals, so the halving never accumulates rounding
     odomSpeedMmS[side] = (sum - lastSum[side]) * 0.5f * MM_PER_TICK * 1000.0f / (now - lastMs);
     if (sidePwm[side] == 0 && sum == lastSum[side]) sideDir[side] = 0;
     lastSum[side] = sum;
   }
   lastMs = now;
+  float& mazeMm = runStats.wallModeMs ? runStats.wallMm : runStats.lineMm;
+  mazeMm += fabs(edges * 0.25f * MM_PER_TICK);
   #ifdef DEBUG
     static unsigned long lastOdomPrint = 0;
     if (now - lastOdomPrint >= ENC_DEBUG_MS) {

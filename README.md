@@ -99,7 +99,7 @@ This project implements a maze-solving robot using an Arduino UNO R4 WiFi. The r
 
 - Power from 5V; `DO` to the pin above, `AO` unused
 - The interrupt pins come from the UNO R4 core 1.5.3 pin table (`variants/UNOWIFIR4/pinmux.inc`); Arduino's documentation lists only D2/D3. `setup()` enters the error state if any encoder pin is refused an interrupt
-- `encoderUpdate()` gives signed ticks (`odomTicks[]`) and speed in mm/s (`odomSpeedMmS[]`) per side every 100 ms. The disks give no direction, so each edge takes the sign of that side's last motor command, also while the wheels roll on after a stop
+- `encoderUpdate()` gives signed ticks (`odomTicks[]`) and speed in mm/s (`odomSpeedMmS[]`) per side every 100 ms. The disks give no direction, so each edge takes the sign of that side's last motor command, also while the wheels roll on after a stop. A reverse weaker than `ENC_MIN_REVERSE_PWM` (Section 3, 80) only slows the wheel, so the edges stay forward
 
 **Status display (no wiring):**
 
@@ -263,6 +263,7 @@ The first lines say why it stopped and sum up the run:
 | `line_lost` | Loops in which no sensor saw the tape |
 | `min_batt_mv` | Lowest battery reading, 0 = never read |
 | `wall_mode_ms` | Time from the start to the switch to wall following, 0 = never |
+| `line_mm`, `wall_mm` | Distance driven in the line maze and in the wall maze, from the wheel encoders. Add them for the whole run. Reversing counts, turning on the spot does not |
 
 Below them are the last 400 rows, about 80 seconds, five a second plus one at each change of state. The last row is the moment before the stop. Paste them into a spreadsheet as comma-separated values:
 
