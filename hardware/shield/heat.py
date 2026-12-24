@@ -169,7 +169,7 @@ def current(copper, layers, ends, flow):
 
 
 def losses(five, battery):
-    """Copper watts at 20 C, and contact watts at PIN_OHM, for +5V amps by plug and amps in at J14."""
+    """Copper watts at 20 C, and contact watts, for +5V amps by plug and amps in at J14."""
     uno_ground = [p for p in NETS['GND'] if p.startswith('A1.')]
     jobs = [('+5V', ['A1.5V'], five), ('VBAT', ['A1.VIN'], {'J14.VBAT': battery}),
             ('GND', uno_ground, {**{p.split('.')[0] + '.GND': a for p, a in five.items()}, 'J14.GND': -battery})]
@@ -196,11 +196,11 @@ def warm(watts, uno=None):
     return t
 
 
-def rise(copper, contacts, rest=0, amps=1, pin_ohm=PIN_OHM):
-    """Add up the parts of a case. Copper gets more resistive, and so hotter, as it warms."""
+def rise(copper, contacts, rest=0, amps=1, scale=1):
+    """Add up the parts of a case. scale: on every contact resistance, pins and J14 screws alike. Copper gets more resistive, and so hotter, as it warms."""
     grow, last = 1, 0
     while abs(grow - last) > 1e-5:
-        t = amps ** 2 * (grow * copper + pin_ohm / PIN_OHM * contacts) + rest
+        t = amps ** 2 * (grow * copper + scale * contacts) + rest
         grow, last = 1 + ALPHA * (AIR + t.max() - 20), grow
         assert grow < 5, 'no steady temperature: the track would burn out'
     return t
@@ -255,7 +255,7 @@ def svg(*panels):
             + '<text y="80" class="s">Component side, darker is hotter, each map on its own scale. Pale lines are the +5V and VBAT tracks. Calculated by heat.py, not measured.</text></svg>\n')
 
 
-if __name__ == '__main__':
+if __name__ == '__main__':    # the functions above read the names set here, so they only work when this file is run
     with tempfile.TemporaryDirectory() as tmp:
         subprocess.run(['clang++', '-std=c++17', '-O3', '-march=native', '-ffast-math', '-shared', '-fPIC', '-o', f'{tmp}/heat.so', os.path.join(HERE, 'heat.cpp')], check=True)
         SOLVER = ctypes.CDLL(f'{tmp}/heat.so')
@@ -274,16 +274,16 @@ if __name__ == '__main__':
         jobs = [(w, None) for w in (*run, parts, *over, parts)] + [(run[0], 0), (run[1], 0), (parts, UNO_RISE)] + [(w, 0) for w in fault]
         t = list(pool.map(lambda j: warm(*j), jobs))
     running, near_uno, crowded, fault = rise(*t[:3]), rise(*t[6:9]), rise(*t[3:6]), t[9:]
-    held = rise(*fault, amps=FUSE, pin_ohm=PIN_OHM / 2)
+    held = rise(*fault, amps=FUSE, scale=0.5)
     print(f'+5V {sum(five.values()) * 1e3:.0f} mA, battery {battery * 1e3:.0f} mA, shield heat {sum(w.sum() for w in (*run, parts)) * 1e3:.0f} mW')
     print('hottest spot, C above the air:')
     print(f'  running, shield heat only          +{running.max():.1f}')
     print(f'  running, UNO {UNO_RISE} C above the air     +{near_uno.max():.0f}')
     print(f'  {CONVERTER} A of +5V, all through {FARTHEST}       +{crowded.max():.0f}')
     for amps in (FUSE, 1.5 * FUSE):
-        low, high = [rise(*fault, amps=amps, pin_ohm=ohm).max() for ohm in (PIN_OHM / 2, PIN_OHM)]
-        print(f'  fault, {amps:.2f} A through VIN          +{low:.0f} to +{high:.0f} (pin contacts {PIN_OHM * 500:.0f} to {PIN_OHM * 1000:.0f} mohm)')
+        low, high = [rise(*fault, amps=amps, scale=scale).max() for scale in (0.5, 1)]
+        print(f'  fault, {amps:.2f} A through VIN          +{low:.0f} to +{high:.0f} (contact resistances halved, and in full)')
     with open(os.path.join(HERE, 'heat.svg'), 'w') as f:
         f.write(svg(('Robot running', f'Shield heat only. {sum(five.values()) * 1e3:.0f} mA on +5V, {battery * 1e3:.0f} mA from the battery.', running),
-                    (f'Fault: {FUSE} A into VIN, held', f'The fuse rating. {PIN_OHM * 500:.0f} mΩ at each header contact.', held)))
+                    (f'Fault: {FUSE} A into VIN, held', f'The fuse rating. Contacts: {PIN_OHM * 500:g} mΩ at each pin, {SCREW_OHM * 500:g} mΩ at each J14 screw.', held)))
     print('ok: heat.svg written')
