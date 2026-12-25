@@ -159,6 +159,7 @@ Silkscreen:
 - Near J12: `REMOVE 5V-EN, ENA, ENB JUMPERS`.
 - `UNO R4 WIFI ONLY`, the board version and the date.
 - Underside: `UNO HEADERS THIS SIDE`, mirrored.
+- Labels are 1 mm tall or more, as JLCPCB recommends. The names of J1–J3 (0.9 mm) and J8–J10 (0.95 mm) are smaller, because two lines of text share the gap between those rows.
 
 ## 8. Checks
 
