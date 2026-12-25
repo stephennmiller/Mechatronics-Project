@@ -25,6 +25,7 @@ struct RunStats {
   uint32_t lineLost;         // Loops in which no sensor saw the tape
   uint32_t minBattMv;        // 0 = never read
   uint32_t wallModeMs;       // From the start to the switch to wall following, 0 = never switched
+  float lineMm, wallMm;      // Driven before and after that switch, reversing included (see encoderUpdate())
 };
 
 const char* const STATE_NAMES[] = { "line", "wall", "turn", "backup", "switch", "error", "exit" };  // As in RobotState
@@ -33,10 +34,11 @@ const char* const LOG_COLUMNS = "ms,state,front,left,right,mmsL,mmsR,pwmL,pwmR,p
 // Both return the length written, like snprintf.
 int statsLine(char* buf, size_t size, const RunStats& s) {
   return snprintf(buf, size,
-                  "run_ms=%lu loops=%lu max_loop_ms=%lu turns=%lu wall_switches=%lu line_lost=%lu min_batt_mv=%lu wall_mode_ms=%lu",
+                  "run_ms=%lu loops=%lu max_loop_ms=%lu turns=%lu wall_switches=%lu line_lost=%lu min_batt_mv=%lu wall_mode_ms=%lu line_mm=%lu wall_mm=%lu",
                   (unsigned long)(s.stopMs - s.startMs), (unsigned long)s.loops, (unsigned long)s.maxLoopMs,
                   (unsigned long)s.turns, (unsigned long)s.wallSwitches, (unsigned long)s.lineLost,
-                  (unsigned long)s.minBattMv, (unsigned long)s.wallModeMs);
+                  (unsigned long)s.minBattMv, (unsigned long)s.wallModeMs,
+                  (unsigned long)s.lineMm, (unsigned long)s.wallMm);
 }
 
 int rowLine(char* buf, size_t size, const LogRow& r) {

@@ -932,7 +932,7 @@ void roll(int edges, int msApart) {  // both sides; one edge on each front wheel
     encoderUpdate();
   }
 }
-void standStill(int ms) {
+void letTimePass(int ms) {  // with the encoders read, but nothing decided
   for (int i = 0; i < ms; i += 50) { tick(50000); encoderUpdate(); }
 }
 
@@ -957,6 +957,23 @@ void brakingTicksAreCounted() {
   CHECK(encCount[0] == left + 2);
 }
 
+// A strong line correction reverses the inner side for a moment, too weakly to turn the wheel back.
+void lineCorrectionStillCountsForward() {
+  boot();
+  driveTank(BASE_SPEED, BASE_SPEED);
+  tick(200000);
+  driveTank(LINE_MIN_SPEED, BASE_SPEED);
+  int32_t left = encCount[0];
+  roll(2, 40);
+  CHECK(encCount[0] == left + 2);
+  addLogRow();
+  CHECK(logRows[logCount - 1].pwm[0] == LINE_MIN_SPEED);  // the log still shows the command
+  driveTank(-BACKUP_SPEED, -BACKUP_SPEED);
+  left = encCount[0];
+  tick(200000);
+  CHECK(encCount[0] < left);
+}
+
 void robotMovedByHandIsNotCounted() {
   boot();
   driveTank(BASE_SPEED, BASE_SPEED);
@@ -964,7 +981,7 @@ void robotMovedByHandIsNotCounted() {
   driveStop();
   roll(2, 40);
   int32_t stopped = encCount[0];
-  standStill(1000);
+  letTimePass(1000);
   roll(5, 40);
   CHECK(encCount[0] == stopped);
   driveTank(BASE_SPEED, BASE_SPEED);
@@ -977,9 +994,12 @@ void robotMovedByHandIsNotCounted() {
 void finalCoastIsCountedThenNothingElse() {
   int32_t stopped = odomTicks[0];
   CHECK(stopped > 0 && stopped == encEdges[0] / 2);
+  float driven = runStats.lineMm + runStats.wallMm;
+  CHECK(fabs(driven - drivenMm()) < 1);
   for (int& slots : rollOn) slots = 20;
   runFor(1000);  // carried away by hand
   CHECK(rollOn[0] == 0 && odomTicks[0] == stopped);
+  CHECK(runStats.lineMm + runStats.wallMm == driven);
 }
 
 void coastAfterAnErrorIsCounted() {
@@ -1007,8 +1027,7 @@ void rowShowsWhatTheRobotKnows() {  // a different value in every column, so a s
   boot();
   dist[US_FRONT] = 11; dist[US_LEFT] = 22; dist[US_RIGHT] = 33;
   odomSpeedMmS[0] = 101; odomSpeedMmS[1] = -102;
-  sidePwm[0] = 150; sideDir[0] = 1;
-  sidePwm[1] = 160; sideDir[1] = -1;
+  sidePwm[0] = 150; sidePwm[1] = -160;
   lastPidOutput = -7;
   irOnLine[0] = irOnLine[1] = irOnLine[3] = false;
   irOnLine[2] = true;
@@ -1033,9 +1052,10 @@ void statsTextIsRight() {
   RunStats s = {};
   s.startMs = 1000; s.stopMs = 5000; s.loops = 2; s.maxLoopMs = 3; s.turns = 4;
   s.wallSwitches = 5; s.lineLost = 6; s.minBattMv = 7; s.wallModeMs = 8;
+  s.lineMm = 9.9; s.wallMm = 10;
   char line[200];
   statsLine(line, sizeof(line), s);
-  CHECK(!strcmp(line, "run_ms=4000 loops=2 max_loop_ms=3 turns=4 wall_switches=5 line_lost=6 min_batt_mv=7 wall_mode_ms=8"));
+  CHECK(!strcmp(line, "run_ms=4000 loops=2 max_loop_ms=3 turns=4 wall_switches=5 line_lost=6 min_batt_mv=7 wall_mode_ms=8 line_mm=9 wall_mm=10"));
 }
 
 void runTimeLeavesOutCalibration() {
@@ -1053,6 +1073,31 @@ void wallSwitchesAreCounted() {
   walls(CLEAR, CLEAR, 25);
   runFor(1500);
   CHECK(followRightWall && runStats.wallSwitches == 2);
+}
+
+void distanceIsSplitBetweenTheMazes() {
+  boot();
+  runFor(3000);
+  float line = runStats.lineMm;
+  CHECK(line > 500 && fabs(line - drivenMm()) < 1 && runStats.wallMm == 0);
+  for (bool& t : tape) t = false;
+  walls(CLEAR, 25, 25);
+  CHECK(runUntil(STATE_MODE_SWITCH, 2000) >= 0);
+  line = runStats.lineMm;
+  runFor(3000);
+  CHECK(runStats.lineMm == line);
+  CHECK(runStats.wallMm > 500 && fabs(line + runStats.wallMm - drivenMm()) < 1);
+}
+
+void reversingAddsDistanceAndSpinningDoesNot() {
+  boot();
+  driveTank(-BASE_SPEED, -BASE_SPEED);
+  letTimePass(1000);  // 33 slots of 10.2 mm
+  float reversed = runStats.lineMm;
+  CHECK(reversed > 300 && reversed < 370);
+  driveTank(-BASE_SPEED, BASE_SPEED);
+  letTimePass(1000);
+  CHECK(fabs(runStats.lineMm - reversed) < 40);  // each side rolled 337 mm; the rest is counting jitter
 }
 
 void longRunKeepsTheNewestRows() {
@@ -1208,9 +1253,10 @@ const struct { const char* name; void (*run)(); } tests[] = {
   TEST(unansweredDirectionRegisterWriteStopsTheRobot), TEST(drivingStraightOnSendsNothingToTheExpander),
   TEST(runIsLoggedFiveTimesASecond), TEST(stateChangeIsLoggedAtOnce), TEST(lastRowShowsTheMomentBeforeTheStop),
   TEST(motorsStopBeforeAnythingIsPrinted), TEST(rowShowsWhatTheRobotKnows), TEST(statesAreNamedRight),
-  TEST(coastingTicksKeepTheirDirection), TEST(brakingTicksAreCounted), TEST(robotMovedByHandIsNotCounted),
+  TEST(coastingTicksKeepTheirDirection), TEST(brakingTicksAreCounted), TEST(lineCorrectionStillCountsForward), TEST(robotMovedByHandIsNotCounted),
   TEST(coastAfterAnErrorIsCounted), TEST(coastAtTheExitIsCounted),
   TEST(statsTextIsRight), TEST(runTimeLeavesOutCalibration), TEST(wallSwitchesAreCounted),
+  TEST(distanceIsSplitBetweenTheMazes), TEST(reversingAddsDistanceAndSpinningDoesNot),
   TEST(longRunKeepsTheNewestRows), TEST(statsAreCounted),
   TEST(wifiStaysOffWhileDriving), TEST(exitLogIsServed), TEST(fullLogIsServedWhole), TEST(setupFaultIsServed),
   TEST(noAccessPointIsTriedOnce), TEST(silentVisitorDoesNotBlockTheNext), TEST(visitorWhoLeavesIsDropped),
