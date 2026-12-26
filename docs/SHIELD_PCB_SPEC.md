@@ -117,7 +117,7 @@ Pitch is 2.54 mm. The gap between D8 and D7 is 4.06 mm, not a multiple of 2.54, 
 
 ## 6. Height and keep-outs
 
-**Fit the UNO headers with their plastic on the underside and solder them on top.** The 2.54 mm plastic then sits on the UNO's sockets with the pins fully home. The board's underside clears the DC jack by about 1.1 mm, by calculation from the CAD heights. The proto shield rests on the jack instead, with its pins about 1.5 mm short.
+**Fit the UNO headers with their plastic on the underside and solder them on top.** The 2.54 mm plastic then sits on the UNO's sockets with the pins fully home. The board's underside clears the DC jack by about 0.3 mm, estimated from photos of a printed mock on the real UNO. The CAD model gives 1.1 mm, because its jack is about 1 mm too short. The proto shield rests on the jack instead, with its pins more than 1.5 mm short.
 
 | Area | Rule |
 |---|---|
@@ -184,7 +184,7 @@ Silkscreen:
 - [ ] **Module pin orders.** Read the silkscreen on your actual HC-SR04, IR, encoder and L298N boards. Sellers vary, and section 2 depends on it.
 - [ ] **The circuit works on a breadboard** with the current firmware. Check whether the UNO's Qwiic bus already has pull-ups: with the board unpowered and no cable fitted, measure from SDA and SCL to 3V3. If it does, R3 and R4 sit in parallel with them, which is usually harmless, or can be left unfitted.
 - [ ] **All connectors fit** around the LED window, with plugs fitted (section 6).
-- [ ] **Jack and header heights** on the real UNO. The 1.1 mm jack clearance comes from the CAD model.
+- [x] **Jack and header heights** on the real UNO. A printed mock sits fully down on the sockets and clears the jack by about 0.3 mm (section 6).
 - [ ] **UNO reset button** can still be reached with the shield on.
 - [ ] **Course rules** allow a custom board, and the deadline leaves time for a second order.
 
