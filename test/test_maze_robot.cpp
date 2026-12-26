@@ -23,6 +23,7 @@ bool jammed[2] = {false, false}; // wheels on this side cannot turn
 float packVolts = 8.0;
 int silentRegister = -1;         // writes to this expander register get no answer
 int expanderWrites = 0;
+int firstLost = 0, lostWrites = 0;  // this many expander writes get no answer, from number firstLost (1 = the first)
 bool expanderWorks = true;       // the motor direction chip answers
 
 unsigned long clockUs = 0;
@@ -78,6 +79,7 @@ void attachInterrupt(int pin, void (*isr)(), int) { isrOnPin[pin] = isr; }
 bool expanderWrite(uint8_t reg, uint8_t value) {
   expanderWrites++;
   if (!expanderWorks || reg == silentRegister) return false;
+  if (expanderWrites >= firstLost && expanderWrites < firstLost + lostWrites) return false;
   if (reg == EXP_REG_OLAT) latch = value;
   if (reg == EXP_REG_IODIR) inputs = value;
   directionBits = latch & ~inputs;
@@ -889,6 +891,37 @@ void unansweredDirectionRegisterWriteStopsTheRobot() {
   CHECK(currentState == STATE_ERROR);
 }
 
+// Out of driving forward, only the side that reverses needs new direction bits. The left side is commanded first.
+void turnWithOneLostWrite(TurnDir dir, uint8_t bits) {
+  boot();
+  lostWrites = 1;
+  for (firstLost = 1; firstLost <= 2; firstLost++) {  // the latch write, then the direction register write
+    driveTank(80, 80);
+    expanderWrites = 0;
+    startTurn(dir, STATE_LINE_FOLLOWING);
+    step();
+    CHECK(expanderWrites >= firstLost);
+    CHECK(currentState == STATE_TURNING);
+    CHECK(pwm[0] == TURN_SPEED && pwm[1] == TURN_SPEED);
+    CHECK(directionBits == bits);
+  }
+}
+
+void oneLostWriteDoesNotSpoilALeftTurn() { turnWithOneLostWrite(TURN_LEFT, (1 << EXP_IN4) | (1 << EXP_IN1)); }
+void oneLostWriteDoesNotSpoilARightTurn() { turnWithOneLostWrite(TURN_RIGHT, (1 << EXP_IN3) | (1 << EXP_IN2)); }
+
+void twoLostWritesInATurnStopTheRobot() {  // even if the chip answers the other side after that
+  boot();
+  driveTank(80, 80);
+  expanderWrites = 0;
+  firstLost = 1;
+  lostWrites = 2;
+  startTurn(TURN_LEFT, STATE_LINE_FOLLOWING);
+  step();
+  CHECK(currentState == STATE_ERROR);
+  CHECK(pwm[0] == 0 && pwm[1] == 0);
+}
+
 void drivingStraightOnSendsNothingToTheExpander() {
   boot();
   runFor(1000);
@@ -1260,6 +1293,7 @@ const struct { const char* name; void (*run)(); } tests[] = {
   TEST(lowBatteryAtStartUpStopsTheRobotBeforeItDrives), TEST(usbPowerStopsTheRobotBeforeItDrives),
   TEST(eachSideDrivesTheMotorsWiredToIt), TEST(expanderRestartRecoversOnTheNextDirectionChange), TEST(expanderRestartOnTheLineDoesNotEndTheRun),
   TEST(unansweredDirectionRegisterWriteStopsTheRobot), TEST(drivingStraightOnSendsNothingToTheExpander),
+  TEST(oneLostWriteDoesNotSpoilALeftTurn), TEST(oneLostWriteDoesNotSpoilARightTurn), TEST(twoLostWritesInATurnStopTheRobot),
   TEST(runIsLoggedFiveTimesASecond), TEST(stateChangeIsLoggedAtOnce), TEST(lastRowShowsTheMomentBeforeTheStop),
   TEST(motorsStopBeforeAnythingIsPrinted), TEST(rowShowsWhatTheRobotKnows), TEST(statesAreNamedRight),
   TEST(coastingTicksKeepTheirDirection), TEST(brakingTicksAreCounted), TEST(lineCorrectionStillCountsForward), TEST(robotMovedByHandIsNotCounted),
