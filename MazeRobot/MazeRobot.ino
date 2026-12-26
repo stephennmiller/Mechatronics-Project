@@ -123,23 +123,24 @@ void measureFinalCoast();
 // encoders, which must count while loop() blocks on the ultrasonics.
 //
 // WIRING SUMMARY:
-//   One L298N drives both sides (skid-steer):
-//     Channel A (OUT1/OUT2): both LEFT motors in parallel
-//     Channel B (OUT3/OUT4): both RIGHT motors in parallel
+//   One L298N drives both sides (skid-steer). It sits with its power
+//   terminals toward the front, so OUT1/OUT2 are on the robot's right:
+//     Channel A (OUT1/OUT2): both RIGHT motors in parallel
+//     Channel B (OUT3/OUT4): both LEFT motors in parallel
 //     ENA/ENB jumpers removed: speed comes from the PWM pins
 //   Two TT motors per channel can draw ~2 A at stall, the
 //   L298N's per-channel limit: avoid holding the robot stalled.
 // =====================================================
 
-// L298N - Left Motors (Channel A)
-#define PIN_ENA  5    // Left Speed (PWM)
-#define EXP_IN1  0    // Left Direction 1  (MCP23008 GP0)
-#define EXP_IN2  1    // Left Direction 2  (MCP23008 GP1)
+// L298N - Right Motors (Channel A)
+#define PIN_ENA  5    // Right Speed (PWM)
+#define EXP_IN1  0    // Right Direction 1 (MCP23008 GP0)
+#define EXP_IN2  1    // Right Direction 2 (MCP23008 GP1)
 
-// L298N - Right Motors (Channel B)
-#define PIN_ENB  6    // Right Speed (PWM)
-#define EXP_IN3  2    // Right Direction 1 (MCP23008 GP2)
-#define EXP_IN4  3    // Right Direction 2 (MCP23008 GP3)
+// L298N - Left Motors (Channel B)
+#define PIN_ENB  6    // Left Speed (PWM)
+#define EXP_IN3  2    // Left Direction 1  (MCP23008 GP2)
+#define EXP_IN4  3    // Left Direction 2  (MCP23008 GP3)
 
 // MCP23008 on the proto shield: A0-A2 tied to GND, powered from Qwiic 3.3 V.
 // A 3.3 V high is above the L298's 2.3 V input-high minimum.
@@ -701,8 +702,8 @@ enum JunctionStrategy : uint8_t {
 // One L298N channel per side; each channel drives that side's
 // two motors in parallel (skid-steer).
 // The trim offsets come from the TRIM_* calibration constants.
-Motor motorL = { PIN_ENA, EXP_IN1, EXP_IN2, 0, TRIM_LEFT };    // Left side
-Motor motorR = { PIN_ENB, EXP_IN3, EXP_IN4, 1, TRIM_RIGHT };   // Right side
+Motor motorL = { PIN_ENB, EXP_IN3, EXP_IN4, 0, TRIM_LEFT };    // Left side
+Motor motorR = { PIN_ENA, EXP_IN1, EXP_IN2, 1, TRIM_RIGHT };   // Right side
 Motor* allMotors[] = { &motorL, &motorR };                      // Array for batch ops
 
 // --- Wheel encoders ---
