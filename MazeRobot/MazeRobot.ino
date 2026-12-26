@@ -500,24 +500,31 @@ bool expWriteReg(uint8_t reg, uint8_t val) {
   return Wire1.endTransmission() == 0;
 }
 
+// expSetDirs: write the direction bits, then make GP0-GP7 outputs. IODIR goes along because an
+// expander that lost its 3.3 V restarts with all pins as inputs, but still answers.
+bool expSetDirs(uint8_t bits) {
+  return expWriteReg(EXP_REG_OLAT, bits) && expWriteReg(EXP_REG_IODIR, 0x00);
+}
+
 // expInit: all outputs LOW (both sides coast), then GP0-GP7 as outputs.
 bool expInit() {
   Wire1.begin();
   Wire1.setClock(EXP_I2C_HZ);
   expOut = 0;
-  expOk = expWriteReg(EXP_REG_OLAT, expOut) && expWriteReg(EXP_REG_IODIR, 0x00);
+  expOk = expSetDirs(expOut);
   return expOk;
 }
 
 // motorDir: set both direction bits of one motor with a single latch write.
-// Returns false if the expander did not acknowledge. IODIR goes along because an
-// expander that lost its 3.3 V restarts with all pins as inputs, but still answers.
+// A lost write is tried once more, because a turn commands each side only once.
+// Returns false if that fails too. expOk then stays false, so the other side's write
+// cannot hide the failure from loop(), which stops the robot.
 bool motorDir(const Motor* m, bool in1, bool in2) {
   uint8_t next = expOut;
   next = in1 ? (next | (1 << m->in1Bit)) : (next & ~(1 << m->in1Bit));
   next = in2 ? (next | (1 << m->in2Bit)) : (next & ~(1 << m->in2Bit));
-  if (next == expOut && expOk) return true;
-  expOk = expWriteReg(EXP_REG_OLAT, next) && expWriteReg(EXP_REG_IODIR, 0x00);
+  if (!expOk || next == expOut) return expOk;
+  expOk = expSetDirs(next) || expSetDirs(next);
   if (expOk) expOut = next;
   return expOk;
 }
