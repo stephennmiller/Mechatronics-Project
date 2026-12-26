@@ -29,7 +29,7 @@ This project implements a maze-solving robot using an Arduino UNO R4 WiFi. The r
 | 1 | Arduino UNO R4 WiFi | Main controller | 14 digital I/O (6 PWM), 6 analog inputs, 5 V logic, built-in 12x8 LED matrix used for status |
 | 4 | DC gear motors | Drive wheels | One per wheel; skid-steer (tank drive) configuration |
 | 4 | Wheels | Locomotion | Sized to match motor shafts |
-| 1 | L298N dual H-bridge motor driver | Motor control | Channel A drives both left motors in parallel, channel B both right motors |
+| 1 | L298N dual H-bridge motor driver | Motor control | Channel A drives both right motors in parallel, channel B both left motors |
 | 4 | IR reflectance sensors (analog) | Line detection | Mounted in a row across the front; detect black tape on light surface |
 | 3 | HC-SR04 ultrasonic sensors | Wall detection | Front, left, and right facing; 2-200 cm range |
 | 4 | LM393 slot-type speed sensors + 20-slot disks, 25 mm | Wheel encoders | One sensor and one disk per wheel |
@@ -50,9 +50,11 @@ This project implements a maze-solving robot using an Arduino UNO R4 WiFi. The r
 
 | Channel | Motors (wired in parallel) | PWM Pin | Direction Pins |
 | --------- | ------- | --------- | ---------------- |
-| A (OUT1/OUT2) | Left front + left rear | 5 | MCP23008 GP0, GP1 |
-| B (OUT3/OUT4) | Right front + right rear | 6 | MCP23008 GP2, GP3 |
+| A (OUT1/OUT2) | Right front + right rear | 5 | MCP23008 GP0, GP1 |
+| B (OUT3/OUT4) | Left front + left rear | 6 | MCP23008 GP2, GP3 |
 
+- The L298N sits with its power terminals toward the front, so OUT1/OUT2 are on the robot's right. If you mount it the other way round, the sides swap
+- Before soldering, find each motor's M+ tab: put 3–6 V across the two tabs and note which one is on + when the wheel turns forward. Wire M+ to OUT1 (right) or OUT3 (left), and the other tab to OUT2 or OUT4. The front and rear motors of a side sit turned round from each other, so their M+ tabs are at different heights. Wired alike by height, the two motors would push against each other
 - IN1–IN4 come from an MCP23008 I/O expander on a proto shield, wired to the UNO's Qwiic socket (`Wire1`, 3.3 V, address 0x20: A0–A2 to GND, RESET to 3.3 V, 4.7 kΩ pull-ups on SDA/SCL, 100 nF across VDD/VSS). A 3.3 V high is above the L298's 2.3 V input threshold
 - If the expander does not answer at startup, or stops answering during a run, the robot stops and enters the error state
 

@@ -40,7 +40,7 @@ void tick(unsigned long us) {
   clockUs += us;
   static const int encoderPins[2][2] = {{PIN_ENC_LF, PIN_ENC_LR}, {PIN_ENC_RF, PIN_ENC_RR}};
   for (int side = 0; side < 2; side++) {
-    int dir = (directionBits >> (2 * side)) & 3;  // 1 forward, 2 backward, 0 or 3 not driven
+    int dir = (directionBits >> (side ? 0 : 2)) & 3;  // left motors on OUT3/OUT4, right on OUT1/OUT2: 1 forward, 2 backward, 0 or 3 not driven
     bool turning = pwm[side] >= 60 && (dir == 1 || dir == 2) && !jammed[side];
     if (!turning && !rollOn[side]) continue;
     edgeDebt[side] += us * 1e-6 * (turning ? pwm[side] * 33.0 / BASE_SPEED : 33);  // about 33 slots/s per wheel at BASE_SPEED
@@ -70,7 +70,7 @@ unsigned long pingCm(int trig, int maxCm) {
 void analogReference(int ref) { adcRef = ref; }
 unsigned long printsAtStop = 0;  // serialPrints when a motor was last switched off
 void analogWrite(int pin, int value) {
-  int& now = pwm[pin == PIN_ENB];
+  int& now = pwm[pin == PIN_ENA];  // ENA is the right side
   if (now && !value) printsAtStop = serialPrints;
   now = value;
 }
@@ -853,12 +853,21 @@ void usbPowerStopsTheRobotBeforeItDrives() {  // A4 reads 0 V; later the stall c
   CHECK(pwm[0] == 0 && pwm[1] == 0);
 }
 
+void eachSideDrivesTheMotorsWiredToIt() {  // the L298N sits with OUT1/OUT2 on the robot's right
+  boot();
+  driveTank(80, 120);
+  CHECK(pwm[0] == 80 && pwm[1] == 120);
+  CHECK(directionBits == ((1 << EXP_IN3) | (1 << EXP_IN1)));
+  driveTank(-100, 100);  // left wheels back, right wheels forward
+  CHECK(directionBits == ((1 << EXP_IN4) | (1 << EXP_IN1)));
+}
+
 void expanderRestartRecoversOnTheNextDirectionChange() {
   boot();
   runFor(1000);
   expanderRestarts();
   driveTank(-100, 100);
-  CHECK(directionBits == ((1 << EXP_IN2) | (1 << EXP_IN3)));
+  CHECK(directionBits == ((1 << EXP_IN4) | (1 << EXP_IN1)));
 }
 
 void expanderRestartOnTheLineDoesNotEndTheRun() {  // dead motors look like a stall; backing up brings them back
@@ -1249,7 +1258,7 @@ const struct { const char* name; void (*run)(); } tests[] = {
   TEST(placeNeedsAFullWindow), TEST(placeTellsLeftFromRight), TEST(placeForgetsWhatItSawBeforeATurn), TEST(placeOfSteadyReadings), TEST(placeAgreesWithTheTraining),
   TEST(oneBatteryDipIsIgnored), TEST(batteryDipsWithGoodReadingsBetweenAreIgnored), TEST(sustainedLowBatteryStopsTheRobot),
   TEST(lowBatteryAtStartUpStopsTheRobotBeforeItDrives), TEST(usbPowerStopsTheRobotBeforeItDrives),
-  TEST(expanderRestartRecoversOnTheNextDirectionChange), TEST(expanderRestartOnTheLineDoesNotEndTheRun),
+  TEST(eachSideDrivesTheMotorsWiredToIt), TEST(expanderRestartRecoversOnTheNextDirectionChange), TEST(expanderRestartOnTheLineDoesNotEndTheRun),
   TEST(unansweredDirectionRegisterWriteStopsTheRobot), TEST(drivingStraightOnSendsNothingToTheExpander),
   TEST(runIsLoggedFiveTimesASecond), TEST(stateChangeIsLoggedAtOnce), TEST(lastRowShowsTheMomentBeforeTheStop),
   TEST(motorsStopBeforeAnythingIsPrinted), TEST(rowShowsWhatTheRobotKnows), TEST(statesAreNamedRight),

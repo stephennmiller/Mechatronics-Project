@@ -136,7 +136,7 @@ void sample() {
   int sign[4] = {0, 1, -1, 0};
   snprintf(line, sizeof line, "%s[%.2f,%.0f,%.0f,%.3f,%d,%d,%d,%.0f,%.0f,%.0f,%d]", samples.empty() ? "" : ",\n",
            secondsDriving(), pose.x, pose.y, pose.th, (int)currentState,
-           pwm[0] * sign[directionBits & 3], pwm[1] * sign[(directionBits >> 2) & 3],
+           pwm[0] * sign[(directionBits >> 2) & 3], pwm[1] * sign[directionBits & 3],
            (double)dist[US_FRONT], (double)dist[US_LEFT], (double)dist[US_RIGHT], touching);
   samples += line;
 }
@@ -155,7 +155,7 @@ void physics(double dt) {  // one step, seconds
   static const char* gain[2] = {"leftGain", "rightGain"};
   bool driven = false;
   for (int side = 0; side < 2; side++) {
-    int dir = (directionBits >> (2 * side)) & 3;  // 1 forward, 2 backward, 0 coast, 3 brake
+    int dir = (directionBits >> (side ? 0 : 2)) & 3;  // left motors on OUT3/OUT4, right on OUT1/OUT2: 1 forward, 2 backward, 0 coast, 3 brake
     bool on = (dir == 1 || dir == 2) && pwm[side] >= set["startPwm"];
     double target = on ? (dir == 1 ? 1 : -1) * set["speed"] * pwm[side] / 150.0 * set[gain[side]] : 0;
     speed[side] += (target - speed[side]) * dt / set["lag"];
@@ -254,7 +254,7 @@ unsigned long pingCm(int trig, int maxCm) {
 }
 
 void analogReference(int ref) { sim::adcRef = ref; }
-void analogWrite(int pin, int value) { sim::pwm[pin == PIN_ENB] = value; }
+void analogWrite(int pin, int value) { sim::pwm[pin == PIN_ENA] = value; }  // ENA is the right side
 void attachInterrupt(int pin, void (*isr)(), int) { sim::isrOnPin[pin] = isr; }
 bool expanderWrite(uint8_t reg, uint8_t value) {
   if (sim::faultActive("expanderFailAt")) return false;
