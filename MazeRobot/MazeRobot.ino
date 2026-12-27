@@ -158,6 +158,9 @@ void measureFinalCoast();
 #define GYRO_REG_RANGE  0x1B   // GYRO_CONFIG
 #define GYRO_REG_RATE_Z 0x47   // GYRO_ZOUT_H, then the low byte
 #define GYRO_REG_POWER  0x6B   // PWR_MGMT_1
+#define GYRO_AWAKE      0x01   // Out of sleep, on the gyro's own clock
+#define GYRO_FILTER_40  0x03   // Filter at about 40 Hz, against motor vibration
+#define GYRO_RANGE_1000 0x10   // +/-1000 deg/s (a turn reaches about 300). GYRO_LSB_PER_DPS belongs to this range
 
 // Wheel encoders (LM393 slot sensors, one per wheel, DO output).
 // Interrupt-capable pins per UNO R4 core 1.5.3 (variants/UNOWIFIR4/pinmux.inc),
@@ -1055,10 +1058,10 @@ void readUltrasonicSensors() {
   sideIndex = (sideIndex == US_LEFT) ? US_RIGHT : US_LEFT;
 }
 
-// gyroWake: out of sleep, filter at about 40 Hz (motor vibration), +/-1000 deg/s (a turn reaches about 300).
+// gyroWake: wake the gyro and set it up. False if it does not answer.
 bool gyroWake() {
-  return i2cWriteReg(GYRO_ADDR, GYRO_REG_POWER, 0x01) && i2cWriteReg(GYRO_ADDR, GYRO_REG_FILTER, 0x03) &&
-         i2cWriteReg(GYRO_ADDR, GYRO_REG_RANGE, 0x10);
+  return i2cWriteReg(GYRO_ADDR, GYRO_REG_POWER, GYRO_AWAKE) && i2cWriteReg(GYRO_ADDR, GYRO_REG_FILTER, GYRO_FILTER_40) &&
+         i2cWriteReg(GYRO_ADDR, GYRO_REG_RANGE, GYRO_RANGE_1000);
 }
 
 // gyroGiveUp: turns are timed for the rest of the run. The robot drives on.
@@ -1108,7 +1111,7 @@ bool turnDone() {
   float rate;
   if (gyroOk && !gyroRead(&rate)) gyroGiveUp("it does not answer");
   // Asleep it reads exactly 0, which a turning robot does not
-  if (gyroOk && rate == 0 && !turnRollingOn && millis() - stateTimer.startTime > TURN_MOVING_MS) gyroGiveUp("it restarted");
+  if (gyroOk && rate == 0 && !turnRollingOn && millis() - stateTimer.startTime > TURN_MOVING_MS) gyroGiveUp("it reads 0 in a turn (restarted?)");
   if (!gyroOk) {
     if (!timerExpired(&stateTimer)) return false;
     driveStop();
