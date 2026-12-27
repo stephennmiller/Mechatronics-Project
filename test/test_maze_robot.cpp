@@ -179,6 +179,144 @@ void lostLineWithJammedWheelsIsStuck() {  // creeps at SLOW_SPEED, below what th
   CHECK(ms > 2500 && ms < 3500);
 }
 
+// The tape slides out from under the sensors: the last one to see it is this one.
+void loseLineAt(int sensor) {
+  boot();
+  runFor(1000);
+  for (int i = 0; i < 4; i++) tape[i] = i == sensor;
+  step();
+  tape[sensor] = false;
+  heading = 0;
+}
+bool drivesStraight() { return pwm[0] == SLOW_SPEED && pwm[1] == SLOW_SPEED && (directionBits & 15) == 5; }
+
+void lineLostOnTheRightIsSearchedThere() {
+  loseLineAt(3);
+  runFor(200);
+  CHECK(heading < -15);
+  CHECK(currentState == STATE_LINE_FOLLOWING);
+}
+
+void lineLostOnTheLeftIsSearchedThere() {
+  loseLineAt(0);
+  runFor(200);
+  CHECK(heading > 15);
+}
+
+void searchEndsWhenTheLineIsBack() {
+  loseLineAt(3);
+  runFor(200);
+  tape[1] = tape[2] = true;
+  step();
+  CHECK((directionBits & 15) == 5 && lastPidOutput != 0);  // both sides forward, steered by the line
+}
+
+void searchInVainEndsFacingTheOldWay() {  // the tape may just have ended there, short of the walls
+  loseLineAt(3);
+  runFor(2 * LINE_SEARCH_MS + 500);
+  CHECK(fabs(heading) < 5);
+  CHECK(drivesStraight());
+}
+
+void wallComesInSight(unsigned long ms) {  // this long after the loss: a wall maze must not start at the angle of the spin
+  loseLineAt(3);
+  runFor(ms);
+  walls(CLEAR, 25, 25);
+  CHECK(runUntil(STATE_WALL_FOLLOWING, 3000) >= 0);
+  CHECK(fabs(heading) < 10);
+}
+void wallAsTheLineIsLostStopsTheSearch() { wallComesInSight(0); }
+void wallDuringTheSpinWaits() { wallComesInSight(150); }
+void wallDuringTheSpinBackWaits() { wallComesInSight(400); }
+
+void wallGoneAgainDoesNotStartALateSearch() {
+  walls(CLEAR, CLEAR, 25);
+  loseLineAt(3);
+  step();
+  walls(CLEAR, CLEAR, CLEAR);
+  double turned = 0;
+  for (int i = 0; i < 15; i++) { step(); turned = std::max(turned, fabs(heading)); }
+  CHECK(currentState == STATE_LINE_FOLLOWING && turned < 1);
+}
+
+void falseReadingOnBareFloorIsNotSearched() {  // a seam in the floor, or a loose wire
+  boot();
+  runFor(1000);
+  for (bool& t : tape) t = false;
+  for (int i = 0; i < 10; i++) {
+    runFor(500);
+    tape[3] = true;
+    step();
+    tape[3] = false;
+  }
+  runFor(1000);
+  CHECK(fabs(heading) < 1 && drivesStraight());
+}
+
+void falseReadingDuringASearchDoesNotStartItAgain() {
+  loseLineAt(3);
+  runFor(250);
+  tape[3] = true;
+  step();
+  tape[3] = false;
+  runFor(2 * LINE_SEARCH_MS + 500);
+  CHECK(fabs(heading) < 25);  // the loop that followed the false line may cost a step of 20 degrees
+  CHECK(drivesStraight());
+}
+
+void lineLostInTheMiddleIsNotSearched() {  // a gap in the tape: it goes on ahead
+  boot();
+  runFor(1000);
+  for (bool& t : tape) t = false;
+  step();
+  CHECK(drivesStraight());
+  runFor(1000);
+  CHECK(heading == 0 && drivesStraight());
+}
+
+void lineLostUnderAllSensorsIsNotSearched() {  // a crossing says nothing about the side
+  boot();
+  runFor(1000);
+  for (bool& t : tape) t = true;
+  step();
+  for (bool& t : tape) t = false;
+  runFor(1000);
+  CHECK(heading == 0);
+}
+
+void lineEndingBetweenWallsIsNotSearched() {  // or it would start the wall maze at an angle
+  walls(CLEAR, 25, 25);
+  loseLineAt(3);
+  CHECK(runUntil(STATE_WALL_FOLLOWING, 2000) >= 0);
+  CHECK(fabs(heading) < 1);
+}
+
+void getUnstuckOffTheLine() {  // stuck with only the left sensor on the tape, then backed up and turned away from it
+  boot();
+  runFor(1000);
+  for (int i = 0; i < 4; i++) tape[i] = i == 0;
+  jammed[0] = jammed[1] = true;
+  CHECK(runUntil(STATE_BACKING_UP, 5000) >= 0);
+  jammed[0] = jammed[1] = false;
+  tape[0] = false;
+  CHECK(runUntil(STATE_LINE_FOLLOWING, 3000) >= 0);
+}
+
+void turningAwayForgetsWhereTheLineWas() {  // or a search would undo part of the turn
+  getUnstuckOffTheLine();
+  step();
+  CHECK(drivesStraight());
+}
+
+void falseReadingAfterATurnIsNotSearched() {  // the line was in sight before the turn, but that does not make this one sure
+  getUnstuckOffTheLine();
+  tape[0] = true;
+  step();
+  tape[0] = false;
+  step();
+  CHECK(drivesStraight());
+}
+
 void wheelsSlippingAgainstAWallIsStuck() {  // the encoders turn, but the wall ahead gets no closer
   walls(18, CLEAR, CLEAR);
   boot();
@@ -1468,6 +1606,12 @@ void logCanBeDownloadedTwice() {
 
 const struct { const char* name; void (*run)(); } tests[] = {
   TEST(openLineMazeIsNotStuck), TEST(lineBesideOneSteadyWallIsNotStuck), TEST(lostLineWithJammedWheelsIsStuck),
+  TEST(lineLostOnTheRightIsSearchedThere), TEST(lineLostOnTheLeftIsSearchedThere), TEST(searchEndsWhenTheLineIsBack),
+  TEST(searchInVainEndsFacingTheOldWay), TEST(lineLostInTheMiddleIsNotSearched), TEST(lineLostUnderAllSensorsIsNotSearched),
+  TEST(lineEndingBetweenWallsIsNotSearched), TEST(turningAwayForgetsWhereTheLineWas), TEST(falseReadingAfterATurnIsNotSearched),
+  TEST(wallAsTheLineIsLostStopsTheSearch), TEST(wallDuringTheSpinWaits), TEST(wallDuringTheSpinBackWaits),
+  TEST(wallGoneAgainDoesNotStartALateSearch),
+  TEST(falseReadingOnBareFloorIsNotSearched), TEST(falseReadingDuringASearchDoesNotStartItAgain),
   TEST(wheelsSlippingAgainstAWallIsStuck), TEST(stalledWheelOnTheLineIsCaughtFast),
   TEST(longCorridorIsDrivenStraight), TEST(jammedInACorridorIsStuck), TEST(oneJammedSideInACorridorIsStuck),
   TEST(nearTheLeftWallSteersRight), TEST(nearTheRightWallSteersLeft), TEST(middleOfANarrowCorridorDrivesStraight),

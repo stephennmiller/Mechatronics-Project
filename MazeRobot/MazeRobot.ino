@@ -76,6 +76,7 @@ bool timerRunning(Timer* t);
 TurnDir getJunctionTurn();
 void startTurn(TurnDir dir, RobotState afterState, unsigned long duration);
 void startBackupAndTurn(TurnDir dir, RobotState afterState, unsigned long turnDuration);
+bool sideWallInRange();
 bool gyroWake();
 void gyroGiveUp(const char* why);
 bool checkStuck();
@@ -242,6 +243,8 @@ static_assert(BACKUP_SPEED >= ENC_MIN_REVERSE_PWM && TURN_SPEED >= ENC_MIN_REVER
 #define BACKUP_DURATION     200   // ms to reverse before turning
 #define TURN_180_DURATION   (2 * TURN_90_DURATION)  // Derived from 90° duration
 #define MODE_SWITCH_PAUSE   500   // ms pause when switching line->wall
+#define LINE_SEARCH_MS TURN_90_DURATION  // Line lost under an outer sensor: spin this long to that side, then back again
+#define LINE_SURE_MS        200   // Search only for a line that was in sight this long without a break. Less is a mark on the floor or a false reading
 
 // -- Gyro Turns --
 // With a gyro, a turn ends on the measured angle, and TURN_90_DURATION is what a turn takes if the gyro fails.
@@ -851,6 +854,9 @@ bool irOnLine[NUM_IR_SENSORS];           // Processed: true if sensor i detects 
 float dist[NUM_US_SENSORS] = { MAX_DISTANCE, MAX_DISTANCE, MAX_DISTANCE }; // Ultrasonic distances indexed by USIndex (cm)
 float distFiltered[NUM_US_SENSORS] = { MAX_DISTANCE, MAX_DISTANCE, MAX_DISTANCE }; // EMA-smoothed distances
 float lastPidOutput = 0;            // Last PID output (line or wall), for stuck detection
+int8_t lineSide = 0;                // Where the line was last seen: 1 = far right, -1 = far left, 0 = neither, or searched already
+bool lineInSight = false;           // The last reading in line mode saw the line
+int8_t lineSearch = 0;              // 1 = spinning to that side to find it, -1 = spinning back, 0 = not searching
 
 // --- Wall Following State ---
 bool followRightWall = true; // Which wall is the near one (true=right, false=left). followWall() Step 2 falls back on it
@@ -952,6 +958,9 @@ void startTurn(TurnDir dir, RobotState afterState, unsigned long duration = TURN
   pendingTurn = dir;
   returnState = afterState;
   openMm = 0;  // What was open before the turn says nothing about the new direction
+  lineSide = 0;  // Nor does the side the line was on
+  lineSearch = 0;
+  lineInSight = false;
   closedLoops = DEBOUNCE_COUNT;
   junctionTicks = odomTicks[0] + odomTicks[1];
 
@@ -1371,28 +1380,56 @@ void calibrateIRSensors() {
 //   - Negative error (line is to the left) -> opposite
 //
 // LINE LOSS HANDLING:
-//   When no sensor detects the line (linePosition returns -1.0),
-//   the robot slows to a creep rather than making a sharp correction.
-//   This prevents wild swerving when the tape temporarily disappears
-//   (e.g., a gap or dirt on the tape). The PID is NOT updated during
-//   line loss, preserving the last good error state for when the
-//   line reappears.
+//   When no sensor detects the line (linePosition returns -1.0), what the
+//   sensors saw last decides:
+//   - One outer sensor and not the other (the inner ones do not matter), no
+//     wall beside the robot: the line bends away to that side. Spin there for
+//     LINE_SEARCH_MS. If it does not turn up, spin back, because the tape may
+//     just have ended.
+//   - Anything else (a gap, dirt, the tape ends at the wall maze), or the
+//     search is over: creep straight on.
+//   The PID is NOT updated during line loss, preserving the last good
+//   error state for when the line reappears.
 // =====================================================
 
 void followLine() {
+  static unsigned long sightStart = 0, lastLoopAt = 0;
+  static long spunMs = 0;  // Time spun to the line's side and not yet spun back
+  unsigned long now = millis();
+  long loopMs = now - lastLoopAt;
+  lastLoopAt = now;
   float pos = linePosition();
 
   if (pos < 0) {
-    // LINE LOST: no sensor sees the tape.
-    // Strategy: creep forward slowly. Don't update PID (preserve last
-    // good state). The robot will either find the tape again or
-    // the wall transition detector will trigger if we've entered
-    // the walled section.
     runStats.lineLost++;
     DEBUG_PRINTLN("Line lost!");
     lastPidOutput = 0;  // No PID active; avoid false saturation detection
-    driveTank(SLOW_SPEED, SLOW_SPEED);  // Half of SLOW_SPEED (50) may not start on a low battery
+    if (!lineInSight) spunMs += lineSearch * loopMs;
+    lineInSight = false;
+    // The raw distances too, because the smoothed ones notice a wall late
+    bool wallBeside = sideWallInRange() || dist[US_LEFT] < WALL_FAR_THRESH || dist[US_RIGHT] < WALL_FAR_THRESH;
+    if (lineSearch == 0 && lineSide && !wallBeside) {
+      lineSearch = 1;
+      spunMs = 0;
+    } else if (lineSearch == 1 && spunMs >= LINE_SEARCH_MS) {
+      lineSearch = -1;
+    } else if (lineSearch == -1 && spunMs < loopMs / 2) {  // The next look is a loop away: this is nearer to the old heading
+      lineSearch = 0;
+    }
+    if (lineSearch) {
+      int spin = lineSearch * lineSide * TURN_SPEED;
+      driveTank(spin, -spin);
+    } else {
+      lineSide = 0;  // Searched already, or not worth it: do not start later, somewhere else
+      driveTank(SLOW_SPEED, SLOW_SPEED);  // Half of SLOW_SPEED (50) may not start on a low battery
+    }
     return;
+  }
+  if (!lineInSight) sightStart = now;
+  lineInSight = true;
+  if (now - sightStart >= LINE_SURE_MS) {
+    lineSide = irOnLine[NUM_IR_SENSORS - 1] - irOnLine[0];
+    lineSearch = 0;
   }
 
   // Calculate error from center position (1.5 = perfectly centered)
@@ -1645,6 +1682,11 @@ void followWall() {
 //   - Walls appearing alongside the tape (still have tape = stay in line mode)
 // =====================================================
 
+// sideWallInRange: true if a side sensor's smoothed distance shows a wall.
+bool sideWallInRange() {
+  return distFiltered[US_LEFT] < WALL_FAR_THRESH || distFiltered[US_RIGHT] < WALL_FAR_THRESH;
+}
+
 // isWallMazeTransition: Check if we should switch from line to wall mode.
 //
 // Returns true when BOTH conditions are met:
@@ -1667,10 +1709,7 @@ bool isWallMazeTransition() {
     }
   }
 
-  // Check if walls are detected on at least one side
-  bool wallsPresent = (distFiltered[US_LEFT] < WALL_FAR_THRESH || distFiltered[US_RIGHT] < WALL_FAR_THRESH);
-
-  return lowLineConfidence && wallsPresent;
+  return lowLineConfidence && sideWallInRange();
 }
 
 // switchToWallMode: Transition from line following to wall following.
@@ -2316,7 +2355,8 @@ void loop() {
       // Run PID line tracking. Also check if we've entered the
       // wall maze transition zone (tape gone + walls detected).
       followLine();
-      if (isWallMazeTransition()) {
+      // A search ends first, or the wall maze would start at the angle of the spin.
+      if (lineSearch == 0 && isWallMazeTransition()) {
         wallTransitionCounter++;
         if (wallTransitionCounter >= WALL_TRANSITION_DEBOUNCE) {
           wallTransitionCounter = 0;
