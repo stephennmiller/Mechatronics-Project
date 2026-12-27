@@ -185,7 +185,7 @@ Silkscreen:
 - [ ] **Module pin orders.** Read the silkscreen on your actual HC-SR04, IR, encoder and L298N boards. Sellers vary, and section 2 depends on it.
 - [ ] **The circuit works on a breadboard** with the current firmware. Check whether the UNO's Qwiic bus already has pull-ups: with the board unpowered and no cable fitted, measure from SDA and SCL to 3V3. If it does, R3 and R4 sit in parallel with them, which is usually harmless, or can be left unfitted.
 - [ ] **All connectors fit** around the LED window, with plugs fitted (section 6).
-- [x] **Jack and header heights** on the real UNO. A printed mock sits fully down on the sockets and clears the jack by about 0.3 mm (section 6).
+- [x] **Jack and header heights** on the real UNO. A printed mock sits fully down on the sockets and clears the jack by about 0.3 mm (section 6). That is an estimate from photos, so when the real board arrives, check that a slip of paper still slides between it and the jack with the tape on.
 - [ ] **UNO reset button** can still be reached with the shield on.
 - [ ] **Course rules** allow a custom board, and the deadline leaves time for a second order.
 
