@@ -205,10 +205,10 @@ What the gyro changes in the simulator, with robots that differ in speed, grip a
 | 90 degree turns, average miss (worst) | 11° (39°) | 2° (7°); the first turn of a run 8° (19°) |
 | 180 degree turns, average miss (worst) | 23° (76°) | 3° (9°) |
 | Time for a 90 degree turn | 0.3 s | 0.6 s, because it waits until the robot is still |
-| Wall maze runs without a fault, 60 cm corridors | 94% | 98% |
-| Wall maze runs without a fault, 40 cm corridors | 74% | 85% |
+| Wall maze runs without a fault, 60 cm corridors | 94% | 99% |
+| Wall maze runs without a fault, 40 cm corridors | 75% | 84% |
 
-Not everything gets better. The full run with 40 cm corridors nearly always fails, with the gyro (5.5% succeed) a little more often than without (8%), and the four-way with 40 cm corridors fails about 7 times in 10 either way. In a four-way with 50 cm corridors 4 of 200 robots got stuck for good, against 1 with timed turns, because a gyro turn keeps pushing when the tail catches a corner; still, 194 instead of 163 got through without a fault. None of this has been measured on a real robot.
+Not everything gets better. The full run with 40 cm corridors nearly always fails, with the gyro (5.5% succeed) more often than without (9.5%), and the four-way with 40 cm corridors fails 6 to 8 times in 10 either way. In a four-way with 50 cm corridors 5 of 200 robots got stuck for good, against 2 with timed turns, because a gyro turn keeps pushing when the tail catches a corner; still, 194 instead of 160 got through without a fault. None of this has been measured on a real robot.
 
 ## Place Network (experimental)
 
@@ -256,6 +256,7 @@ Tune these values in **Section 3** of `MazeRobot.ino`:
 | `BATT_VREF` | Trim once so the `BATT` reading in the serial monitor matches a meter on the pack. |
 | `TRIM_*` | If the robot drifts, adjust per-motor offsets (+/- 30). |
 | `TURN_90_DURATION` | Run a turn test and adjust until the robot turns exactly 90 degrees. With a gyro it is only the fallback: to tune it, take the gyro out and plug the shield's Qwiic cable straight into the UNO. |
+| `LINE_SEARCH_MS` | How long the robot spins to look for a lost line (the same as `TURN_90_DURATION`). Lower it if it finds the tape it came from and drives back, raise it if it stops short of the line at a square corner. |
 | `GYRO_SIGN` | -1 if the gyro is mounted upside down. With the wrong sign the first turn runs for 2 s, then turns are timed. |
 | `GYRO_LSB_PER_DPS` | If gyro turns all end the same amount off, scale it: turns that end at 93 instead of 90 degrees need 32.8 × 90/93. |
 | `JUNCTION_ENTRY_MM` | How far to drive into a junction before turning (200, for 50-60 cm corridors; try 300 for 70-80 cm). Raise it if the tail clips the corridor walls, lower it if the nose hits the far wall. Calibrate `TURN_90_DURATION` first. |

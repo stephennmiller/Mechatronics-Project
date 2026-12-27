@@ -147,7 +147,7 @@ def judge(maze, r, expect):
     problems = []
     if r["goalAt"] < 0 and maze["goals"] and not maze["walls"]:
         problems.append(f"lost the tape and never found it ({r['endedAt']:.0f} s)")
-    elif r["longestLostMs"] > 1000:  # it does not search, it only drives straight on
+    elif r["longestLostMs"] > 1600:  # a search takes 0.6 s of that, for the rest it only drives straight on
         problems.append(f"lost the tape for {r['longestLostMs'] / 1000:.1f} s, then met it again by luck")
     if r["touches"]:
         n, (t, state) = len(r["touches"]), r["touches"][0]
