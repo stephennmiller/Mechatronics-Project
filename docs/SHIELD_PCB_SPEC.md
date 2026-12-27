@@ -68,6 +68,7 @@ The sensor signal nets are the pin numbers in section 2.
 Rules that are easy to get wrong:
 
 - **Qwiic needs its own cable.** The firmware talks to the MCP23008 on `Wire1`, which is only on the UNO's Qwiic socket. The SDA/SCL pins on the UNO header are a different bus. Leave them unconnected.
+- **The gyro board sits between the UNO and J15.** In the CAD model, one 200 mm cable (JST-SH plugs at both ends) joins the UNO to the gyro board (MPU-6050, address 0x68) and a second joins the gyro board to J15. Without the gyro board, one cable joins the UNO straight to J15. The longer cables are not tested at the firmware's 400 kHz. If the expander stops answering, set `EXP_I2C_HZ` (Section 3) to 100000.
 - **Keep 3V3_QWIIC separate** from +5V and from the UNO header's 3V3 pin.
 - **Take +5V from the 5V pin, not IOREF.** Leave IOREF, RESET, AREF, 3V3 and the spare pins unconnected.
 - **No motor current on this board.** The battery and motor grounds meet at the L298N GND terminal. Only logic and sense current returns through J13 and J14.
