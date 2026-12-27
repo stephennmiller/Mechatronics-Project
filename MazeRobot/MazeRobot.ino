@@ -41,7 +41,7 @@
 //  DEPENDENCIES:
 //  - NewPing library (install via Arduino IDE Library Manager)
 //  - Arduino_LED_Matrix (bundled with the UNO R4 board package)
-//  - Wire (bundled): MCP23008 I/O expander on the Qwiic bus (Wire1)
+//  - Wire (bundled): MCP23008 I/O expander and the optional MPU-6050 gyro on the Qwiic bus (Wire1)
 //  - WiFiS3 (bundled): serves the run log after the robot has stopped
 // ========================================================
 
@@ -76,6 +76,8 @@ bool timerRunning(Timer* t);
 TurnDir getJunctionTurn();
 void startTurn(TurnDir dir, RobotState afterState, unsigned long duration);
 void startBackupAndTurn(TurnDir dir, RobotState afterState, unsigned long turnDuration);
+bool gyroWake();
+void gyroGiveUp(const char* why);
 bool checkStuck();
 void measureFinalCoast();
 
@@ -148,6 +150,18 @@ void measureFinalCoast();
 #define EXP_REG_IODIR 0x00
 #define EXP_REG_OLAT  0x0A
 
+// Optional gyro: MPU-6050 (Adafruit 3886), flat on the top deck, AD0 open. It measures how far the robot
+// has turned; without it turns are timed. It shares Wire1 (3.3 V) with the MCP23008 through chained Qwiic
+// cables, so a loose plug can also cut off the MCP23008, and that does stop the robot.
+#define GYRO_ADDR       0x68
+#define GYRO_REG_FILTER 0x1A   // CONFIG
+#define GYRO_REG_RANGE  0x1B   // GYRO_CONFIG
+#define GYRO_REG_RATE_Z 0x47   // GYRO_ZOUT_H, then the low byte
+#define GYRO_REG_POWER  0x6B   // PWR_MGMT_1
+#define GYRO_AWAKE      0x01   // Out of sleep, on the gyro's own clock
+#define GYRO_FILTER_40  0x03   // Filter at about 40 Hz, against motor vibration
+#define GYRO_RANGE_1000 0x10   // +/-1000 deg/s (a turn reaches about 300). GYRO_LSB_PER_DPS belongs to this range
+
 // Wheel encoders (LM393 slot sensors, one per wheel, DO output).
 // Interrupt-capable pins per UNO R4 core 1.5.3 (variants/UNOWIFIR4/pinmux.inc),
 // each on its own IRQ channel: D8=9, D12=5, D0=6, A5=2. Arduino's docs list only
@@ -209,7 +223,8 @@ void measureFinalCoast();
 #define TRIM_RIGHT            0
 
 // -- Motor Direction Expander --
-#define EXP_I2C_HZ       400000   // MCP23008 clock on Wire1; drop to 100000 if long wires cause NACKs
+#define EXP_I2C_HZ       400000   // Wire1 clock, for the MCP23008 and the gyro; drop to 100000 if long wires cause NACKs
+#define I2C_TIMEOUT_US     5000   // Give up on a call after this. The core waits 100 ms, too long with the motors running
 
 // -- Wheel Encoder Calibration --
 #define ENC_SLOTS_PER_REV    20   // Slots in the encoder disk (one RISING edge per slot)
@@ -227,6 +242,16 @@ static_assert(BACKUP_SPEED >= ENC_MIN_REVERSE_PWM && TURN_SPEED >= ENC_MIN_REVER
 #define BACKUP_DURATION     200   // ms to reverse before turning
 #define TURN_180_DURATION   (2 * TURN_90_DURATION)  // Derived from 90° duration
 #define MODE_SWITCH_PAUSE   500   // ms pause when switching line->wall
+
+// -- Gyro Turns --
+// With a gyro, a turn ends on the measured angle, and TURN_90_DURATION is what a turn takes if the gyro fails.
+#define GYRO_SIGN             1   // 1 = chip side up (left turns count as positive), -1 = upside down
+#define GYRO_LSB_PER_DPS   32.8   // Counts per deg/s, up to 3% off per chip. If 90-degree turns end at 93, multiply by 90/93
+#define GYRO_STILL_DPS      3.0   // Readings further apart than this at startup: the robot was moved, so its rest value is no good
+#define TURN_COAST_MS       100   // Rolling on after the motors stop, in ms at the speed of that moment. A guess for the
+                                  // first turn only: every turn measures it for the next (0 to twice this)
+#define TURN_SETTLED_DPS     20   // Slower than this after a turn = still enough to drive on
+#define TURN_MOVING_MS      100   // This long into a turn the robot surely moves, so a gyro that reads 0 has restarted
 
 // -- IR Sensor Calibration --
 // Hardcoded defaults (fallback if auto-calibration fails)
@@ -493,8 +518,8 @@ bool expOk = false;
 volatile int8_t sideDir[NUM_MOTORS] = {0, 0};  // Direction each side counts in (+1/-1), 0 once it has stopped rolling; read by the encoder ISRs
 int16_t sidePwm[NUM_MOTORS] = {0, 0};          // PWM actually written per side, negative = reverse; read by the stall check and the run log
 
-bool expWriteReg(uint8_t reg, uint8_t val) {
-  Wire1.beginTransmission(EXP_ADDR);
+bool i2cWriteReg(uint8_t addr, uint8_t reg, uint8_t val) {
+  Wire1.beginTransmission(addr);
   Wire1.write(reg);
   Wire1.write(val);
   return Wire1.endTransmission() == 0;
@@ -503,13 +528,14 @@ bool expWriteReg(uint8_t reg, uint8_t val) {
 // expSetDirs: write the direction bits, then make GP0-GP7 outputs. IODIR goes along because an
 // expander that lost its 3.3 V restarts with all pins as inputs, but still answers.
 bool expSetDirs(uint8_t bits) {
-  return expWriteReg(EXP_REG_OLAT, bits) && expWriteReg(EXP_REG_IODIR, 0x00);
+  return i2cWriteReg(EXP_ADDR, EXP_REG_OLAT, bits) && i2cWriteReg(EXP_ADDR, EXP_REG_IODIR, 0x00);
 }
 
 // expInit: all outputs LOW (both sides coast), then GP0-GP7 as outputs.
 bool expInit() {
   Wire1.begin();
   Wire1.setClock(EXP_I2C_HZ);
+  Wire1.setWireTimeout(I2C_TIMEOUT_US);
   expOut = 0;
   expOk = expSetDirs(expOut);
   return expOk;
@@ -660,9 +686,10 @@ bool timerRunning(Timer* t) {
 //                    close to a front wall to turn in place.
 //                    Transitions to TURNING when timer expires.
 //
-//   TURNING        - Robot spins in place for TURN_90_DURATION ms.
-//                    Transitions to returnState (usually WALL_FOLLOWING)
-//                    when timer expires.
+//   TURNING        - Robot spins in place until the gyro has measured the
+//                    angle, then waits until it is still. Without a gyro
+//                    it spins for TURN_90_DURATION ms (see turnDone()).
+//                    Transitions to returnState (usually WALL_FOLLOWING).
 //
 //   ERROR_STATE    - Motors stopped, error LED on. Currently requires
 //                    a hardware reset to recover. Could be extended
@@ -787,6 +814,17 @@ TurnDir pendingTurn;        // Direction of the next/current turn
 RobotState returnState;     // State to resume after turn completes
 unsigned long pendingTurnDuration = TURN_90_DURATION;  // Duration for the next turn
 
+// --- Gyro Turns ---
+bool gyroOk = false;                // It answered at startup and nothing has gone wrong with it since
+float gyroRest = 0;                 // What it reads standing still, deg/s
+float turnTarget = 90;              // Degrees to turn
+float turnAngle = 0;                // Degrees turned so far, in the direction of the turn
+float turnRate = 0;                 // deg/s at the last reading, in the direction of the turn
+unsigned long turnReadUs = 0;       // micros() of the last reading
+bool turnRollingOn = false;         // The motors are off, the robot still swings round
+float stopAngle = 0, stopRate = 0;  // turnAngle and turnRate when they were switched off
+float turnCoastS = TURN_COAST_MS / 1000.0;  // Rolling on, learned from the last turn
+
 // --- Junction Strategy ---
 // Controls turn direction at T-junctions, four-ways and side openings.
 // Change junctionStrategy to experiment with different solving algorithms.
@@ -900,7 +938,8 @@ TurnDir getJunctionTurn() {
 // opposite directions at TURN_SPEED. A timer is started for
 // the given duration (defaults to TURN_90_DURATION). Callers can
 // pass a different duration for non-90° turns (e.g. 180° U-turns).
-// The main loop checks timerExpired() each iteration and
+// With a gyro the duration only sets the angle: 90° for each TURN_90_DURATION.
+// The main loop checks turnDone() each iteration and
 // transitions to afterState when the turn completes.
 //
 // Parameters:
@@ -924,6 +963,13 @@ void startTurn(TurnDir dir, RobotState afterState, unsigned long duration = TURN
   }
   timerStart(&stateTimer, duration);
   currentState = STATE_TURNING;
+
+  turnTarget = 90.0f * duration / TURN_90_DURATION;
+  turnAngle = turnRate = 0;
+  turnRollingOn = false;
+  // Every time, because a gyro that lost its 3.3 V for a moment is asleep: it still answers, but reads 0
+  if (gyroOk && !gyroWake() && !gyroWake()) gyroGiveUp("it does not answer");
+  turnReadUs = micros();
 
   DEBUG_PRINTF("Turn %s\n", dir == TURN_LEFT ? "LEFT" : "RIGHT");
 }
@@ -1012,6 +1058,93 @@ void readUltrasonicSensors() {
   sideIndex = (sideIndex == US_LEFT) ? US_RIGHT : US_LEFT;
 }
 
+// gyroWake: wake the gyro and set it up. False if it does not answer.
+bool gyroWake() {
+  return i2cWriteReg(GYRO_ADDR, GYRO_REG_POWER, GYRO_AWAKE) && i2cWriteReg(GYRO_ADDR, GYRO_REG_FILTER, GYRO_FILTER_40) &&
+         i2cWriteReg(GYRO_ADDR, GYRO_REG_RANGE, GYRO_RANGE_1000);
+}
+
+// gyroGiveUp: turns are timed for the rest of the run. The robot drives on.
+void gyroGiveUp(const char* why) {
+  gyroOk = false;
+  DEBUG_PRINT("GYRO off, turns are timed: ");
+  DEBUG_PRINTLN(why);
+}
+
+// gyroRead: the turn rate in deg/s, positive to the left. A lost reading is tried once more.
+bool gyroRead(float* dps) {
+  for (uint8_t tries = 0; tries < 2; tries++) {
+    Wire1.beginTransmission(GYRO_ADDR);
+    Wire1.write(GYRO_REG_RATE_Z);
+    if (Wire1.endTransmission() != 0 || Wire1.requestFrom(GYRO_ADDR, 2) != 2) continue;
+    uint8_t high = Wire1.read(), low = Wire1.read();
+    *dps = GYRO_SIGN * (int16_t)(high << 8 | low) / GYRO_LSB_PER_DPS;
+    return true;
+  }
+  return false;
+}
+
+// gyroSampleRest: call again and again while the robot stands still. gyroRest is the mean of all readings.
+void gyroSampleRest() {
+  static float sum = 0, low = 0, high = 0;
+  static uint16_t count = 0;
+  float rate;
+  if (!gyroOk) return;
+  if (!gyroRead(&rate)) {
+    gyroGiveUp("it does not answer");
+    return;
+  }
+  if (count == 0 || rate < low) low = rate;
+  if (count == 0 || rate > high) high = rate;
+  sum += rate;
+  gyroRest = sum / ++count;
+  if (high - low > GYRO_STILL_DPS) gyroGiveUp("the robot moved in calibration phase 1");
+}
+
+// turnDone: call every loop while turning. True once the turn is over and the motors are off.
+//
+// With the gyro: add up the turn rate, switch the motors off early by as much as the robot
+// will roll on, then wait until it is still and note how far it really rolled, for the next turn.
+// Without it, or once it fails in the turn: when the time is up.
+// A turn that never gets to its angle is ended by checkStuck() (TURN_TIMEOUT_MS).
+bool turnDone() {
+  float rate;
+  if (gyroOk && !gyroRead(&rate)) gyroGiveUp("it does not answer");
+  // Asleep it reads exactly 0, which a turning robot does not
+  if (gyroOk && rate == 0 && !turnRollingOn && millis() - stateTimer.startTime > TURN_MOVING_MS) gyroGiveUp("it reads 0 in a turn (restarted?)");
+  if (!gyroOk) {
+    if (!timerExpired(&stateTimer)) return false;
+    driveStop();
+    return true;
+  }
+
+  unsigned long now = micros();
+  float seconds = (now - turnReadUs) / 1e6f;
+  turnReadUs = now;
+  rate = (pendingTurn == TURN_LEFT) ? rate - gyroRest : gyroRest - rate;
+  turnAngle += (turnRate + rate) / 2 * seconds;
+  turnRate = rate;
+
+  if (!turnRollingOn) {
+    // The next look is a loop away, so stop now if that is nearer to the right moment
+    if (turnAngle + rate * (turnCoastS + seconds / 2) < turnTarget) return false;
+    driveStop();
+    turnRollingOn = true;
+    stopAngle = turnAngle;
+    stopRate = rate;
+    return false;
+  }
+  if (rate > TURN_SETTLED_DPS) return false;
+  if (stopRate > TURN_SETTLED_DPS) {
+    float rolled = turnAngle + rate * turnCoastS - stopAngle;  // with the little still to come
+    turnCoastS = constrain(rolled / stopRate, 0.0f, 2 * TURN_COAST_MS / 1000.0f);
+  }
+  // The junction cooldown allows for a timed turn: what this one took longer must not shorten the drive out
+  junctionCooldown.startTime += millis() - stateTimer.startTime - stateTimer.duration;
+  DEBUG_PRINTF("Turned %d of %d deg, rolls on %d ms\n", (int)turnAngle, (int)turnTarget, (int)(turnCoastS * 1000));
+  return true;
+}
+
 // updatePlace: every PLACE_EVERY_MS while wall following, note the distances and
 // ask the network where the robot is. Any other state empties the notes, because
 // after a turn the old distances belong to other walls.
@@ -1075,7 +1208,8 @@ float linePosition() {
 //   Phase 1 (0 to IR_CAL_SETTLE_MS): Robot sits centered ON the line, so
 //     the tape is under one or both middle sensors.
 //     Samples all sensors at IR_CAL_SAMPLE_INTERVAL, tracks min/max,
-//     accumulates initial averages for polarity detection.
+//     accumulates initial averages for polarity detection, and
+//     measures what the gyro reads at rest.
 //     LINE LED blinks fast to indicate "hold still on line."
 //   Phase 2 (IR_CAL_SETTLE_MS to IR_CAL_DURATION_MS): User sweeps the
 //     robot left and right so every sensor crosses the tape, and ends
@@ -1146,7 +1280,10 @@ void calibrateIRSensors() {
         if (val > irMax[i]) irMax[i] = val;
         if (phase1) irInitialSum[i] += val;
       }
-      if (phase1) initialCount++;
+      if (phase1) {
+        initialCount++;
+        gyroSampleRest();
+      }
     }
   }
 
@@ -1467,7 +1604,7 @@ void followWall() {
   if (leftWall && rightWall) halfGap = (left + right) / 2;
   float error = rightWall ? right - halfGap : halfGap - left;
   // shortcut: just after a turn the D term reacts to the smoothed distance still settling and can swing the
-  // robot towards the open side. Leaving D out until then made slow motors worse; fix the timed turns first.
+  // robot towards the open side. Leaving D out until then made slow motors worse with timed turns; try it again with gyro turns.
   float output = pidCompute(&pidWall, error);
   lastPidOutput = output;
 
@@ -1619,6 +1756,7 @@ void victoryBlink() {
 //   for BATT_LOW_READS reads in a row, the robot enters ERROR_STATE
 //   to prevent erratic behavior from low-voltage motor driving or
 //   brownout resets. A shorter dip is motor current, not an empty pack.
+//   Reads during a turn do not count.
 //   The first read after a reset has the motors off, so one low is enough.
 //
 //   IMPORTANT: DIVIDER_R1/R2 MUST match the resistors fitted, and
@@ -1793,7 +1931,8 @@ bool checkBattery() {
   DEBUG_PRINTF("BATT %d mV\n", (int)(voltage * 1000));  // Compare with a meter to trim BATT_VREF
   uint32_t mv = (uint32_t)(voltage * 1000);
   if (runStats.minBattMv == 0 || mv < runStats.minBattMv) runStats.minBattMv = mv;
-  lowReads = voltage < VOLTAGE_THRESHOLD ? lowReads + 1 : 0;
+  // A turn that ends in TURN_TIMEOUT_MS sags the pack for long enough to look like an empty one
+  if (currentState != STATE_TURNING) lowReads = voltage < VOLTAGE_THRESHOLD ? lowReads + 1 : 0;
   if (lowReads >= BATT_LOW_READS) {
     enterErrorState("Battery voltage below threshold");
     return false;
@@ -1838,8 +1977,9 @@ bool wheelStalled() {
 //   2. PID-output saturation — lastPidOutput stays within
 //      STUCK_PID_THRESHOLD of its ±255 limit for STUCK_TIMEOUT_MS.
 //      Reset when ultrasonic movement is detected.
-//   3. Turn timeout — STATE_TURNING exceeds TURN_TIMEOUT_MS,
-//      indicating the robot cannot physically complete the rotation.
+//   3. Turn timeout — STATE_TURNING exceeds TURN_TIMEOUT_MS: the robot
+//      cannot physically complete the rotation, or the gyro reads wrong.
+//      The gyro is not used again in this run.
 //   4. Wheel stall — a side driven at >= STALL_MIN_PWM sees no encoder
 //      edge for STALL_TIMEOUT_MS, while following or turning
 //      (protects the L298N; see wheelStalled()).
@@ -1870,6 +2010,7 @@ bool checkStuck() {
         (now - stateTimer.startTime > TURN_TIMEOUT_MS))) {
       stuckDetected = true;
       resumeState = returnState;  // Resume the state the turn was returning to
+      if (gyroOk && !stalled) gyroGiveUp("a turn never got to its angle (is GYRO_SIGN right?)");
     } else {
       wasChecking = false;
       return true;
@@ -2024,6 +2165,11 @@ void setup() {
     enterErrorState("MCP23008 expander not found on Qwiic (Wire1)");
     return;
   }
+
+  // The gyro is optional. It needs 30 ms to start; calibrateIRSensors() then measures it at rest.
+  gyroOk = gyroWake() || gyroWake();
+  if (gyroOk) delay(50);
+  else gyroGiveUp("none found on Qwiic (Wire1)");
 
   // Wheel encoders: count RISING edges. Each pin must get its own IRQ channel.
   for (int i = 0; i < 4; i++) {
@@ -2213,11 +2359,8 @@ void loop() {
 
     case STATE_TURNING:
       // Spinning in place. Motors running in opposite directions.
-      // When timer expires, stop motors and return to previous state.
-      if (timerExpired(&stateTimer)) {
-        driveStop();
-        currentState = returnState;  // Usually STATE_WALL_FOLLOWING
-      }
+      // turnDone() stops them at the right angle, or without a gyro at the right time.
+      if (turnDone()) currentState = returnState;  // Usually STATE_WALL_FOLLOWING
       break;
 
     case STATE_ERROR:

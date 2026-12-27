@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 
 #define PI 3.1415926535897932
 #define HIGH 1
@@ -37,10 +38,11 @@ inline void randomSeed(unsigned long seed) { srand((unsigned)seed); }
 
 // Serial output is shown only when the SERIAL environment variable is set
 inline unsigned long serialPrints = 0;  // On the board every character holds up the loop
+inline std::string serialText;           // Every text printed so far
 struct SerialStub {
   bool on = getenv("SERIAL") != nullptr;
   void begin(long) {}
-  void print(const char* s) { serialPrints++; if (on) fputs(s, stdout); }
+  void print(const char* s) { serialPrints++; serialText += s; if (on) fputs(s, stdout); }
   void print(int v) { serialPrints++; if (on) printf("%d", v); }
   void print(double v, int digits = 2) { serialPrints++; if (on) printf("%.*f", digits, v); }
   template <class T> void println(T v) { print(v); print("\n"); }

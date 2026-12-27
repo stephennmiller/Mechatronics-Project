@@ -103,7 +103,7 @@ Cut out x 33.1–58.9 mm, y 10.5–27.9 mm, measured from that same corner. That
 - GND ends: link (4, 16) → (4, 15) → (4, 14), then (4, 14) to the VBAT header's GND pin (5, 13).
 - The wires to D5/D6 have to cross the bus at cols 10–11 on the solder side. Use insulated wire, and don't let a bare end touch the bus pins.
 
-**Qwiic cable:** UNO socket to the pads at col 23. Use the standard colours: black GND, red 3V3, blue SDA, yellow SCL.
+**Qwiic cable:** UNO socket to the pads at col 23. Use the standard colours: black GND, red 3V3, blue SDA, yellow SCL. With the optional gyro, this cable starts at the gyro's second Qwiic socket instead, and another one joins the gyro to the UNO.
 
 ## 5. Fit and check
 

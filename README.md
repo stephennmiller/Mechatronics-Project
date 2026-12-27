@@ -18,6 +18,7 @@ This project implements a maze-solving robot using an Arduino UNO R4 WiFi. The r
 - **Run log over Wi-Fi** — after a finish or a fault, a phone can read what the robot saw and did, and why it stopped
 - **Togglable debug output** — `#define DEBUG` compiles serial output in or out
 - **Per-motor trim offsets** — compensate for physical motor differences without changing PID gains
+- **Turns measured by a gyro (optional)** — 90 and 180 degree turns end at the measured angle; without the gyro they are timed
 - **L298N short-brake** — active braking for faster stops
 
 ## Hardware
@@ -42,6 +43,7 @@ This project implements a maze-solving robot using an Arduino UNO R4 WiFi. The r
 | 1 | Robot chassis / frame | Structure | Must fit 4 motors, sensors, and the UNO R4 |
 | 1 | Arduino Proto Shield Rev3 + stacking headers | Carries the MCP23008, 5V/GND bus, battery divider and ENA/ENB pull-downs | Build steps and hole map: [docs/SHIELD_BUILD.md](docs/SHIELD_BUILD.md) |
 | 1 | MCP23008-E/P (DIP-18) + 2× 4.7 kΩ + 100 nF | L298N direction pins over Qwiic | On the shield |
+| 1 | Adafruit 3886 (MPU-6050 gyro) + Qwiic cable, optional | Ends turns at the right angle | Flat on the top deck, see the wiring below |
 | - | Dupont jumper wires, standoffs | Wiring | As needed for connections |
 
 ### Wiring Summary
@@ -66,6 +68,13 @@ This project implements a maze-solving robot using an Arduino UNO R4 WiFi. The r
 - Two TT motors per channel can draw ~2 A at stall, the L298N's per-channel limit. The firmware backs off when a side driven at `STALL_MIN_PWM` or more has no encoder edges for `STALL_TIMEOUT_MS`; slower stalls are not caught, so don't hold the robot stalled
 - The ENA/ENB jumpers must be **removed** — the PWM pins replace them
 - 10 kΩ pull-downs from D5 (ENA) and D6 (ENB) to GND sit on the proto shield ([docs/SHIELD_BUILD.md](docs/SHIELD_BUILD.md)). While the UNO resets or takes an upload the PWM pins float, and the MCP23008 (RESET tied to 3.3 V) keeps driving the last direction; the pull-downs keep both channels off until `setup()` drives the PWM pins
+
+**Gyro (Adafruit 3886, MPU-6050), optional:**
+
+- Mount it flat on the top deck, chip side up. Which way it points does not matter. If it has to go upside down, set `GYRO_SIGN` to -1 (Section 3)
+- It goes between the UNO and the shield: one Qwiic cable from the UNO's Qwiic socket to the gyro, one from the gyro to the shield. That gives it 3.3 V and `Wire1`. Its address is 0x68 (leave `AD0` open), so it does not clash with the MCP23008
+- **A loose plug there also cuts off the MCP23008**, and without that the robot stops with an error. Fix both cables so they can't shake loose
+- Without the gyro, or if it stops answering, turns are timed (`TURN_90_DURATION`) for the rest of the run. The robot drives on, and the serial monitor says `GYRO off, turns are timed` and why
 
 **IR Sensors:**
 
@@ -181,7 +190,25 @@ It prints a pass or fail for each scenario and writes `sim/out/replay.html`; ope
 sim/run.py my_maze.txt cell=45 speed=300
 ```
 
+Without a maze file the settings (all but `cell`) apply to every scenario. This runs them all without the gyro, so turns are timed:
+
+```bash
+sim/run.py gyro=0
+```
+
 The robot's shape and sensor positions come from the CAD model. Its speed, motor response, turn rate and sensor noise are estimates, so trust the simulator to find mistakes in the logic, not to choose PID gains or `TURN_90_DURATION`. To bring it closer to the real robot, measure these and change them in the settings block at the top of `sim/sim.cpp`: speed at PWM 150 (`speed`), the lowest PWM that moves it (`startPwm`) and the angle turned in `TURN_90_DURATION` (a smaller `track` turns further).
+
+What the gyro changes in the simulator, with robots that differ in speed, grip and gyro error:
+
+| | Timed turns | Gyro turns |
+| --- | --- | --- |
+| 90 degree turns, average miss (worst) | 11° (39°) | 2° (7°); the first turn of a run 8° (19°) |
+| 180 degree turns, average miss (worst) | 23° (76°) | 3° (9°) |
+| Time for a 90 degree turn | 0.3 s | 0.6 s, because it waits until the robot is still |
+| Wall maze runs without a fault, 60 cm corridors | 94% | 98% |
+| Wall maze runs without a fault, 40 cm corridors | 74% | 85% |
+
+Not everything gets better. The full run with 40 cm corridors nearly always fails, with the gyro (5.5% succeed) a little more often than without (8%), and the four-way with 40 cm corridors fails about 7 times in 10 either way. In a four-way with 50 cm corridors 4 of 200 robots got stuck for good, none with timed turns, because a gyro turn keeps pushing when the tail catches a corner; still, 194 instead of 162 got through without a fault. None of this has been measured on a real robot.
 
 ## Place Network (experimental)
 
@@ -213,7 +240,7 @@ ml/train.py collect && ml/train.py train && test/run.sh
 
 IR thresholds and polarity are automatically calibrated each time the robot powers on. The 4-second calibration window has two phases:
 
-1. **Phase 1 (0–1 s):** Hold the robot still, centered on the line, so the tape is under one or both middle IR sensors. The LINE LED blinks fast.
+1. **Phase 1 (0–1 s):** Hold the robot still, centered on the line, so the tape is under one or both middle IR sensors. The LINE LED blinks fast. The gyro, if fitted, is measured at rest in this second; if the robot moves, turns are timed for that run.
 2. **Phase 2 (1–4 s):** Sweep the robot left and right so that **all four** sensors cross the tape, and finish back on the line: it drives off as soon as calibration ends. The LINE LED stays solid.
 
 After calibration, per-sensor thresholds and polarity are printed to the serial monitor. If the calibration fails (e.g., the robot wasn't moved), the ERROR LED blinks 3 times and hardcoded defaults (`IR_DEFAULT_*` in Section 3) are used.
@@ -228,7 +255,9 @@ Tune these values in **Section 3** of `MazeRobot.ino`:
 | `DIVIDER_R1`, `DIVIDER_R2` | Set to your measured voltage divider resistors. |
 | `BATT_VREF` | Trim once so the `BATT` reading in the serial monitor matches a meter on the pack. |
 | `TRIM_*` | If the robot drifts, adjust per-motor offsets (+/- 30). |
-| `TURN_90_DURATION` | Run a turn test and adjust until the robot turns exactly 90 degrees. |
+| `TURN_90_DURATION` | Run a turn test and adjust until the robot turns exactly 90 degrees. With a gyro it is only the fallback: to tune it, take the gyro out and plug the shield's Qwiic cable straight into the UNO. |
+| `GYRO_SIGN` | -1 if the gyro is mounted upside down. With the wrong sign the first turn runs for 2 s, then turns are timed. |
+| `GYRO_LSB_PER_DPS` | If gyro turns all end the same amount off, scale it: turns that end at 93 instead of 90 degrees need 32.8 × 90/93. |
 | `JUNCTION_ENTRY_MM` | How far to drive into a junction before turning (200, for 50-60 cm corridors; try 300 for 70-80 cm). Raise it if the tail clips the corridor walls, lower it if the nose hits the far wall. Calibrate `TURN_90_DURATION` first. |
 | `JUNCTION_MIN_MM` | How far both sides must stay open before a wall ahead counts as a T-junction (100). Lower it if the robot takes the wrong turn at a T in corridors narrower than 45 cm. |
 | `EXIT_CONFIRM_MM` | How far to drive in the open before calling it the exit (700). Keep it longer than your corridors are wide. |
@@ -291,7 +320,7 @@ The sketch is organized into numbered sections:
 5. **State Machine** — `RobotState` enum
 6. **Global Instances** — motors, sensors, PID controllers
 7. **Drive Helpers** — `driveTank()`, `driveStop()`, `startTurn()`
-8. **Sensor Functions** — IR and ultrasonic reading
+8. **Sensor Functions** — IR, ultrasonic and gyro reading, end of a turn
 9. **Line Following** — PID line tracking with line-loss handling
 10. **Wall Following** — PID wall tracking with junction detection
 11. **State Transitions** — overlap zone detection, exit detection
