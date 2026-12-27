@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A direction change now also writes the MCP23008's direction register, one more I2C write. Unchanged directions still send nothing
 - The time between line and wall debug prints is now `DEBUG_PRINT_MS` in Section 3, still 200 ms ([#47](https://github.com/stephennmiller/Mechatronics-Project/issues/47))
 - Battery readings during a turn no longer count towards `BATT_LOW_READS`. A turn that runs into `TURN_TIMEOUT_MS` sags the pack for longer than those 4 readings and would have ended the run
+- The simulated robot no longer has the two front corner tabs, which were removed from both decks in the CAD. They stuck out about 4 mm. No simulator scenario changes between pass and fail
 
 ### Fixed
 

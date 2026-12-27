@@ -21,8 +21,8 @@ struct Segment { Vec a, b; };
 struct Pose { double x, y, th; };
 
 // --- Robot shape, from the CAD (x forward, y left, from the middle of the four wheels) ---
-const Vec BODY[] = {{142, 22}, {137, 58}, {116, 72}, {94, 78}, {-94, 78}, {-116, 72}, {-130, 20},
-                    {-130, -20}, {-116, -72}, {-94, -78}, {94, -78}, {116, -72}, {137, -58}, {142, -22}};
+const Vec BODY[] = {{142, 22}, {137, 58}, {94, 78}, {-94, 78}, {-116, 72}, {-130, 20},
+                    {-130, -20}, {-116, -72}, {-94, -78}, {94, -78}, {137, -58}, {142, -22}};
 const double BODY_RADIUS = 150;
 const double IR_X = 123, IR_Y[4] = {24, 8, -8, -24};
 const struct { double x, y, th; } SONAR[3] = {{142, 0, 0}, {115, 58, M_PI / 2}, {115, -58, -M_PI / 2}};  // front, left, right
