@@ -68,6 +68,7 @@ The sensor signal nets are the pin numbers in section 2.
 Rules that are easy to get wrong:
 
 - **Qwiic needs its own cable.** The firmware talks to the MCP23008 on `Wire1`, which is only on the UNO's Qwiic socket. The SDA/SCL pins on the UNO header are a different bus. Leave them unconnected.
+- **The gyro board sits between the UNO and J15.** In the CAD model, one 200 mm cable (JST-SH plugs at both ends) joins the UNO to the gyro board (MPU-6050, address 0x68) and a second joins the gyro board to J15. Without the gyro board, one cable joins the UNO straight to J15. The longer cables are not tested at the firmware's 400 kHz. If the expander stops answering, set `EXP_I2C_HZ` (Section 3) to 100000.
 - **Keep 3V3_QWIIC separate** from +5V and from the UNO header's 3V3 pin.
 - **Take +5V from the 5V pin, not IOREF.** Leave IOREF, RESET, AREF, 3V3 and the spare pins unconnected.
 - **No motor current on this board.** The battery and motor grounds meet at the L298N GND terminal. Only logic and sense current returns through J13 and J14.
@@ -117,7 +118,7 @@ Pitch is 2.54 mm. The gap between D8 and D7 is 4.06 mm, not a multiple of 2.54, 
 
 ## 6. Height and keep-outs
 
-**Fit the UNO headers with their plastic on the underside and solder them on top.** The 2.54 mm plastic then sits on the UNO's sockets with the pins fully home. The board's underside clears the DC jack by about 1.1 mm, by calculation from the CAD heights. The proto shield rests on the jack instead, with its pins about 1.5 mm short.
+**Fit the UNO headers with their plastic on the underside and solder them on top.** The 2.54 mm plastic then sits on the UNO's sockets with the pins fully home. The board's underside clears the DC jack by about 0.3 mm, estimated from photos of a printed mock on the real UNO. The CAD model gives 1.1 mm, because its jack is about 1 mm too short. The proto shield rests on the jack instead, with its pins more than 1.5 mm short.
 
 | Area | Rule |
 |---|---|
@@ -184,7 +185,7 @@ Silkscreen:
 - [ ] **Module pin orders.** Read the silkscreen on your actual HC-SR04, IR, encoder and L298N boards. Sellers vary, and section 2 depends on it.
 - [ ] **The circuit works on a breadboard** with the current firmware. Check whether the UNO's Qwiic bus already has pull-ups: with the board unpowered and no cable fitted, measure from SDA and SCL to 3V3. If it does, R3 and R4 sit in parallel with them, which is usually harmless, or can be left unfitted.
 - [ ] **All connectors fit** around the LED window, with plugs fitted (section 6).
-- [ ] **Jack and header heights** on the real UNO. The 1.1 mm jack clearance comes from the CAD model.
+- [x] **Jack and header heights** on the real UNO. A printed mock sits fully down on the sockets and clears the jack by about 0.3 mm (section 6). That is an estimate from photos, so when the real board arrives, check that a slip of paper still slides between it and the jack with the tape on.
 - [ ] **UNO reset button** can still be reached with the shield on.
 - [ ] **Course rules** allow a custom board, and the deadline leaves time for a second order.
 
