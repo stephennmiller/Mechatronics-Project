@@ -208,7 +208,7 @@ What the gyro changes in the simulator, with robots that differ in speed, grip a
 | Wall maze runs without a fault, 60 cm corridors | 94% | 98% |
 | Wall maze runs without a fault, 40 cm corridors | 74% | 85% |
 
-Not everything gets better. The full run with 40 cm corridors nearly always fails, with the gyro (5.5% succeed) a little more often than without (8%), and the four-way with 40 cm corridors fails about 7 times in 10 either way. In a four-way with 50 cm corridors 4 of 200 robots got stuck for good, none with timed turns, because a gyro turn keeps pushing when the tail catches a corner; still, 194 instead of 162 got through without a fault. None of this has been measured on a real robot.
+Not everything gets better. The full run with 40 cm corridors nearly always fails, with the gyro (5.5% succeed) a little more often than without (8%), and the four-way with 40 cm corridors fails about 7 times in 10 either way. In a four-way with 50 cm corridors 4 of 200 robots got stuck for good, against 1 with timed turns, because a gyro turn keeps pushing when the tail catches a corner; still, 194 instead of 163 got through without a fault. None of this has been measured on a real robot.
 
 ## Place Network (experimental)
 
