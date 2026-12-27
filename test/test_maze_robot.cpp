@@ -291,7 +291,7 @@ void lineEndingBetweenWallsIsNotSearched() {  // or it would start the wall maze
   CHECK(fabs(heading) < 1);
 }
 
-void turningAwayForgetsWhereTheLineWas() {  // or a search would undo part of the turn
+void getUnstuckOffTheLine() {  // stuck with only the left sensor on the tape, then backed up and turned away from it
   boot();
   runFor(1000);
   for (int i = 0; i < 4; i++) tape[i] = i == 0;
@@ -300,6 +300,19 @@ void turningAwayForgetsWhereTheLineWas() {  // or a search would undo part of th
   jammed[0] = jammed[1] = false;
   tape[0] = false;
   CHECK(runUntil(STATE_LINE_FOLLOWING, 3000) >= 0);
+}
+
+void turningAwayForgetsWhereTheLineWas() {  // or a search would undo part of the turn
+  getUnstuckOffTheLine();
+  step();
+  CHECK(drivesStraight());
+}
+
+void falseReadingAfterATurnIsNotSearched() {  // the line was in sight before the turn, but that does not make this one sure
+  getUnstuckOffTheLine();
+  tape[0] = true;
+  step();
+  tape[0] = false;
   step();
   CHECK(drivesStraight());
 }
@@ -1595,7 +1608,7 @@ const struct { const char* name; void (*run)(); } tests[] = {
   TEST(openLineMazeIsNotStuck), TEST(lineBesideOneSteadyWallIsNotStuck), TEST(lostLineWithJammedWheelsIsStuck),
   TEST(lineLostOnTheRightIsSearchedThere), TEST(lineLostOnTheLeftIsSearchedThere), TEST(searchEndsWhenTheLineIsBack),
   TEST(searchInVainEndsFacingTheOldWay), TEST(lineLostInTheMiddleIsNotSearched), TEST(lineLostUnderAllSensorsIsNotSearched),
-  TEST(lineEndingBetweenWallsIsNotSearched), TEST(turningAwayForgetsWhereTheLineWas),
+  TEST(lineEndingBetweenWallsIsNotSearched), TEST(turningAwayForgetsWhereTheLineWas), TEST(falseReadingAfterATurnIsNotSearched),
   TEST(wallAsTheLineIsLostStopsTheSearch), TEST(wallDuringTheSpinWaits), TEST(wallDuringTheSpinBackWaits),
   TEST(wallGoneAgainDoesNotStartALateSearch),
   TEST(falseReadingOnBareFloorIsNotSearched), TEST(falseReadingDuringASearchDoesNotStartItAgain),

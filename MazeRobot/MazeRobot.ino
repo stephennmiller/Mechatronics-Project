@@ -855,6 +855,7 @@ float dist[NUM_US_SENSORS] = { MAX_DISTANCE, MAX_DISTANCE, MAX_DISTANCE }; // Ul
 float distFiltered[NUM_US_SENSORS] = { MAX_DISTANCE, MAX_DISTANCE, MAX_DISTANCE }; // EMA-smoothed distances
 float lastPidOutput = 0;            // Last PID output (line or wall), for stuck detection
 int8_t lineSide = 0;                // Where the line was last seen: 1 = far right, -1 = far left, 0 = neither, or searched already
+bool lineInSight = false;           // The last reading in line mode saw the line
 int8_t lineSearch = 0;              // 1 = spinning to that side to find it, -1 = spinning back, 0 = not searching
 
 // --- Wall Following State ---
@@ -959,6 +960,7 @@ void startTurn(TurnDir dir, RobotState afterState, unsigned long duration = TURN
   openMm = 0;  // What was open before the turn says nothing about the new direction
   lineSide = 0;  // Nor does the side the line was on
   lineSearch = 0;
+  lineInSight = false;
   closedLoops = DEBOUNCE_COUNT;
   junctionTicks = odomTicks[0] + odomTicks[1];
 
@@ -1380,9 +1382,10 @@ void calibrateIRSensors() {
 // LINE LOSS HANDLING:
 //   When no sensor detects the line (linePosition returns -1.0), what the
 //   sensors saw last decides:
-//   - Only one of the two outer sensors, no wall beside the robot: the line
-//     bends away to that side. Spin there for LINE_SEARCH_MS. If it does not
-//     turn up, spin back, because the tape may just have ended.
+//   - One outer sensor and not the other (the inner ones do not matter), no
+//     wall beside the robot: the line bends away to that side. Spin there for
+//     LINE_SEARCH_MS. If it does not turn up, spin back, because the tape may
+//     just have ended.
 //   - Anything else (a gap, dirt, the tape ends at the wall maze), or the
 //     search is over: creep straight on.
 //   The PID is NOT updated during line loss, preserving the last good
@@ -1390,7 +1393,6 @@ void calibrateIRSensors() {
 // =====================================================
 
 void followLine() {
-  static bool inSight = false;
   static unsigned long sightStart = 0, lastLoopAt = 0;
   static long spunMs = 0;  // Time spun to the line's side and not yet spun back
   unsigned long now = millis();
@@ -1402,8 +1404,8 @@ void followLine() {
     runStats.lineLost++;
     DEBUG_PRINTLN("Line lost!");
     lastPidOutput = 0;  // No PID active; avoid false saturation detection
-    if (!inSight) spunMs += lineSearch * loopMs;
-    inSight = false;
+    if (!lineInSight) spunMs += lineSearch * loopMs;
+    lineInSight = false;
     // The raw distances too, because the smoothed ones notice a wall late
     bool wallBeside = sideWallInRange() || dist[US_LEFT] < WALL_FAR_THRESH || dist[US_RIGHT] < WALL_FAR_THRESH;
     if (lineSearch == 0 && lineSide && !wallBeside) {
@@ -1423,8 +1425,8 @@ void followLine() {
     }
     return;
   }
-  if (!inSight) sightStart = now;
-  inSight = true;
+  if (!lineInSight) sightStart = now;
+  lineInSight = true;
   if (now - sightStart >= LINE_SURE_MS) {
     lineSide = irOnLine[NUM_IR_SENSORS - 1] - irOnLine[0];
     lineSearch = 0;
