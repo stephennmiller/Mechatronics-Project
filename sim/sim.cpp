@@ -42,10 +42,14 @@ std::map<std::string, double> set = {
   {"irNoise", 10},       // ADC counts
   {"battery", 8.0},      // V
   {"startOffset", 0}, {"startAngle", 0},   // mm and degrees off the start mark
+  {"gyro", 1},           // 0 = not fitted: turns are timed
+  {"gyroRest", 5},       // deg/s it reads standing still (up to 20 either way on a real MPU-6050)
+  {"gyroScale", 1},      // what it reads for each real deg/s (up to 3% off)
+  {"gyroNoise", 0.3},    // deg/s
   {"seed", 1}, {"limit", 60},              // s of driving before giving up
   {"places", 0},         // 1 = record what the place network was given (ml/train.py)
   // Faults: seconds after calibration, -1 = never. deadSonar: 0 front, 1 left, 2 right.
-  {"jamLeftAt", -1}, {"expanderFailAt", -1}, {"deadSonar", -1},
+  {"jamLeftAt", -1}, {"expanderFailAt", -1}, {"deadSonar", -1}, {"gyroFailAt", -1},
 };
 
 std::vector<Segment> walls, tape;
@@ -61,7 +65,8 @@ int adcRef = AR_DEFAULT, pwm[2];
 uint8_t directionBits = 0;
 void (*isrOnPin[20])();
 double speed[2] = {0, 0}, travel[2] = {0, 0};  // left, right
-std::mt19937 rng;
+double turnRate = 0;                         // deg/s the robot really turns, positive to the left
+std::mt19937 rng, gyroRng;                   // the gyro has its own, so that the other noise is the same with and without it
 
 // --- What happened, for the report ---
 double goalAt = -1, touchedAt = -1e9, pushMs = 0, longestPushMs = 0, lostMs = 0, longestLostMs = 0;
@@ -164,8 +169,10 @@ void physics(double dt) {  // one step, seconds
   }
   double forward = (speed[0] + speed[1]) / 2 * dt, turn = (speed[1] - speed[0]) / set["track"] * set["turnGain"] * dt;
   bool stalled = false;
+  double facing = pose.th;
   if (forward != 0 || turn != 0) stalled = move(forward, turn) < 0.3;  // held by a wall: the wheels stop too
   if (stalled) speed[0] = speed[1] = 0;
+  turnRate = (pose.th - facing) / dt * 180 / M_PI;
   pushMs = stalled && driven ? pushMs + dt * 1000 : 0;
   longestPushMs = std::max(longestPushMs, pushMs);
   bool lost = currentState == STATE_LINE_FOLLOWING && lineCount() == 0 && goalAt < 0;
@@ -262,8 +269,14 @@ bool expanderWrite(uint8_t reg, uint8_t value) {
   return true;
 }
 
+bool gyroAnswers() { return sim::set["gyro"] && !sim::faultActive("gyroFailAt"); }
+double gyroDps() {  // shortcut: without the 5 ms its filter lags behind, add them if a real turn ends late
+  return sim::set["gyroRest"] + sim::set["gyroScale"] * sim::turnRate + std::normal_distribution<double>(0, sim::set["gyroNoise"])(sim::gyroRng);
+}
+
 void powerUp() {
   sim::rng.seed((unsigned)sim::set["seed"]);
+  sim::gyroRng.seed((unsigned)sim::set["seed"]);
   setup();
   sim::pose = sim::start;
   sim::drivingSince = sim::clockUs;
@@ -294,6 +307,7 @@ int selfCheck() {
   // Fixed values, so that the answers below stay right when the settings change.
   set["speed"] = 337; set["startPwm"] = 60; set["lag"] = 0.08; set["track"] = 154; set["beam"] = 15; set["steep"] = 30;
   set["sonarNoise"] = set["irNoise"] = 0;
+  set["gyro"] = set["gyroScale"] = 1; set["gyroRest"] = 5; set["gyroNoise"] = 1e-9;
   tape = {{{-1000, 0}, {1000, 0}}};
   powerUp();
   near("calibration worked", irCalibrated && irHighOnLine, 1, 0);
@@ -311,6 +325,11 @@ int selfCheck() {
   drive(-TURN_SPEED, TURN_SPEED, TURN_90_DURATION);
   near("left spin turn, degrees", pose.th * 180 / M_PI, 90, 2);
   place(0, 0, 0);
+  driveTank(-TURN_SPEED, TURN_SPEED);
+  delay(1000);
+  near("  gyro in a steady left spin, deg/s", gyroDps(), 5 + 2 * 337 * 1.2 / 154 * 180 / M_PI, 1);
+  place(0, 0, 0);
+  near("  and standing still", gyroDps(), 5, 0.1);
   drive(150, 100, 1000);
   near("left side faster curves right (y < 0)", pose.y < -20, 1, 0);
 

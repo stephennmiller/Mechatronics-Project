@@ -121,7 +121,7 @@ def drive(jobs):
         maze = sim.load_maze(path, cell)
         ground = survey(maze)
         r = sim.run({"id": f"ml{i}", "name": str(path), "maze": path, "cell": cell,
-                     "settings": {**sim.variant(robot), "sonarDrop": missed, "places": 1, "limit": 40}})
+                     "settings": {**sim.variant(robot), "sonarDrop": missed, "places": 1, "limit": 40, "gyro": 0}})
         return [[i, missed, true_place(ground, maze["cell"], *p[:3]), *p[3:]] for p in r["result"]["places"]]
     sim.build()
     with ThreadPoolExecutor(4) as pool:

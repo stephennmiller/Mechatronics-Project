@@ -2,6 +2,7 @@
 """Drives the real MazeRobot.ino around virtual mazes and reports what it gets wrong.
 
   sim/run.py                          every scenario
+  sim/run.py gyro=0                   every scenario with other settings: here without the gyro, so turns are timed
   sim/run.py my_maze.txt              your own maze (sim/mazes/full.txt explains the format)
   sim/run.py my_maze.txt cell=45 speed=300    ...with other settings (listed in sim.cpp)
 
@@ -104,7 +105,8 @@ def variant(n):
     turn, speed = r.uniform(.75, 1.25), r.uniform(.85, 1.15)
     return {"seed": n, "turnGain": turn, "leftGain": speed * r.uniform(.95, 1.05), "rightGain": speed * r.uniform(.95, 1.05),
             "lag": r.uniform(.05, .15), "startPwm": r.uniform(40, 80), "beam": r.uniform(10, 20), "steep": r.uniform(20, 45),
-            "sonarNoise": 1, "startOffset": r.uniform(-3, 3), "startAngle": r.uniform(-2, 2)}
+            "sonarNoise": 1, "startOffset": r.uniform(-3, 3), "startAngle": r.uniform(-2, 2),
+            "gyroRest": r.uniform(-20, 20), "gyroScale": r.uniform(.97, 1.03)}
 
 
 def run(job):
@@ -192,6 +194,7 @@ def scenarios():
     add("Faults", "Left wheels jam", "line", expect=("Stuck", 12), variants=False, jamLeftAt=2)
     add("Faults", "Motor direction chip stops answering", "full", expect=("MCP23008", 60), variants=False, expanderFailAt=2)
     add("Faults", "Front ultrasonic dead at a corner", "corner-left", variants=False, deadSonar=0)
+    add("Faults", "Gyro stops answering", "full", variants=False, gyroFailAt=2)
     return jobs
 
 
@@ -222,13 +225,16 @@ def write_replay(runs):
 
 
 def main(args):
-    if args:
-        settings = {k: float(v) for k, v in (a.split("=") for a in args[1:])}
+    own_maze = args and ("=" not in args[0] or Path(args[0]).is_file())
+    settings = {k: float(v) for k, v in (a.split("=") for a in (args[1:] if own_maze else args))}
+    if own_maze:
         cell = settings.pop("cell", None)
         jobs = [{"group": "Your maze", "name": Path(args[0]).stem, "maze": args[0], "cell": cell, "variant": 0,
                  "settings": settings}]
     else:
         jobs = scenarios()
+        for job in jobs:
+            job["settings"].update(settings)
     for i, job in enumerate(jobs):
         job["id"] = i
     build()
@@ -246,7 +252,7 @@ def main(args):
         print(f"  {'FAIL' if r['problem'] else 'ok  '}  {r['name']:<38}{r['others']:<10}{r['problem']}")
         failed += bool(r["problem"])
     print(f"\n{failed} of {sum(r['variant'] == 0 for r in runs)} scenarios failed."
-          + (f" '9 of {VARIANTS}' = how many slightly different robots managed it." if not args else "")
+          + (f" '9 of {VARIANTS}' = how many slightly different robots managed it." if not own_maze else "")
           + f"\nWatch the runs: open {OUT / 'replay.html'}")
     return runs, failed
 

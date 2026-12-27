@@ -35,14 +35,25 @@ void (*isrOnPin[20])();
 double edgeDebt[2];
 int rollOn[2];                   // slots each wheel still turns once its motor is off, 33 a second
 
+double spinDps = 300;            // deg/s this robot reaches in a spin turn
+double spinLagMs = 80;           // how slowly it gets there, and how long it rolls on afterwards
+double turnDps = 0, heading = 0; // deg/s and degrees, positive to the left
+bool gyroFitted = false;
+int gyroMisses = 0;              // this many calls to the gyro get no answer
+double gyroRestDps = 15;         // what it reads standing still
+double gyroGain = 1;             // what it reads for each real deg/s: 0 = frozen, -1 = mounted upside down
+bool handShakes = false;         // someone is moving the robot
+
 unsigned long nowUs() { return clockUs; }
 
 void tick(unsigned long us) {
   clockUs += us;
   static const int encoderPins[2][2] = {{PIN_ENC_LF, PIN_ENC_LR}, {PIN_ENC_RF, PIN_ENC_RR}};
+  int spin = 0;  // sides pushing to the left, minus sides pushing to the right
   for (int side = 0; side < 2; side++) {
     int dir = (directionBits >> (side ? 0 : 2)) & 3;  // left motors on OUT3/OUT4, right on OUT1/OUT2: 1 forward, 2 backward, 0 or 3 not driven
     bool turning = pwm[side] >= 60 && (dir == 1 || dir == 2) && !jammed[side];
+    if (turning) spin += (dir == 1) == (side == 1) ? 1 : -1;
     if (!turning && !rollOn[side]) continue;
     edgeDebt[side] += us * 1e-6 * (turning ? pwm[side] * 33.0 / BASE_SPEED : 33);  // about 33 slots/s per wheel at BASE_SPEED
     for (; edgeDebt[side] >= 1 && (turning || rollOn[side]); edgeDebt[side] -= 1) {
@@ -51,7 +62,13 @@ void tick(unsigned long us) {
     }
     if (!turning && !rollOn[side]) edgeDebt[side] = 0;
   }
+  double wanted = spin / 2 * spinDps, behind = turnDps - wanted, ms = us / 1000.0;  // the spin needs both sides
+  turnDps = wanted + behind * exp(-ms / spinLagMs);
+  heading += (wanted * ms + (behind - (turnDps - wanted)) * spinLagMs) / 1000;
 }
+
+bool gyroAnswers() { return gyroFitted && (gyroMisses == 0 || gyroMisses-- == 0); }
+double gyroDps() { return gyroRestDps + gyroGain * turnDps + (handShakes ? 10 * sin(clockUs / 5e4) : 0); }
 
 int analogRead(int pin) {
   tick(20);
@@ -654,6 +671,195 @@ void stalledWheelInATurnIsCaught() {
   jammed[0] = true;
   long ms = runUntil(STATE_BACKING_UP, TURN_180_DURATION);
   CHECK(ms > 200 && ms < 500);
+}
+
+// Turns that end on the angle the gyro measures
+bool printed(const char* text) { return serialText.find(text) != std::string::npos; }
+
+// Makes one turn. Returns the degrees really turned the wanted way, rolling on included.
+double turned(TurnDir dir, unsigned long duration = TURN_90_DURATION) {
+  double before = heading;
+  startTurn(dir, STATE_LINE_FOLLOWING, duration);
+  runUntil(STATE_LINE_FOLLOWING, 3000);
+  runFor(1000);
+  return dir == TURN_LEFT ? heading - before : before - heading;
+}
+
+#define CHECK_ANGLE(got, want) do { \
+  double _got = got; \
+  if (fabs(_got - (want)) > 5) { failures++; printf("    line %d: turned %.0f degrees, expected %d\n", __LINE__, _got, (int)(want)); } \
+} while (0)
+
+// Every distance is out of range here, so the robot looks at the gyro only every 24 ms: the hardest case.
+void gyroTurnsAreRightFor(double dps) {
+  gyroFitted = true;
+  spinDps = dps;
+  boot();
+  CHECK_ANGLE(turned(TURN_LEFT), 90);
+  CHECK_ANGLE(turned(TURN_RIGHT), 90);
+  CHECK_ANGLE(turned(TURN_LEFT, TURN_180_DURATION), 180);
+  CHECK_ANGLE(turned(TURN_RIGHT, TURN_180_DURATION), 180);
+}
+
+void gyroTurnsAreRightAtNormalSpeed() { gyroTurnsAreRightFor(300); }
+void gyroTurnsAreRightOnALowBattery() { gyroTurnsAreRightFor(200); }
+void gyroTurnsAreRightOnAFullBattery() { gyroTurnsAreRightFor(400); }
+
+void rollingOnIsLearnedFromTheLastTurn() {
+  gyroFitted = true;
+  spinLagMs = 150;
+  boot();
+  CHECK(turned(TURN_LEFT) > 96);
+  CHECK_ANGLE(turned(TURN_LEFT), 90);
+  CHECK_ANGLE(turned(TURN_RIGHT), 90);
+}
+
+void gyroTurnWaitsUntilTheRobotIsStill() {  // or the next state starts while it still swings round
+  gyroFitted = true;
+  boot();
+  startTurn(TURN_LEFT, STATE_LINE_FOLLOWING);
+  CHECK(runUntil(STATE_LINE_FOLLOWING, 3000) >= 0);
+  CHECK(turnDps < 25);
+}
+
+// On a low battery, so that a timed turn is easy to tell from a gyro turn: it takes no longer, and ends short.
+void nextTurnIsTimed() {
+  spinDps = 200;
+  startTurn(TURN_LEFT, STATE_LINE_FOLLOWING);
+  long ms = runUntil(STATE_LINE_FOLLOWING, 3000);
+  CHECK(ms >= TURN_90_DURATION && ms < TURN_90_DURATION + 50);
+  CHECK(printed("turns are timed"));
+}
+
+void withoutAGyroTurnsAreTimed() {
+  boot();
+  nextTurnIsTimed();
+}
+
+void gyroMovedWhileMeasuredAtRestIsNotUsed() {
+  gyroFitted = handShakes = true;
+  boot();
+  handShakes = false;
+  nextTurnIsTimed();
+}
+
+void gyroLostInATurnEndsItOnTheTimer() {
+  gyroFitted = true;
+  spinDps = 200;
+  boot();
+  unsigned long start = millis();
+  startTurn(TURN_LEFT, STATE_LINE_FOLLOWING);
+  runFor(100);
+  CHECK(currentState == STATE_TURNING);
+  gyroFitted = false;
+  CHECK(runUntil(STATE_LINE_FOLLOWING, 3000) >= 0);
+  CHECK(millis() - start < TURN_90_DURATION + 50);
+  gyroFitted = true;  // the plug makes contact again: no second chance
+  nextTurnIsTimed();
+}
+
+void oneLostGyroReadIsTriedAgain() {
+  gyroFitted = true;
+  spinDps = 200;
+  boot();
+  gyroMisses = 1;  // waking it for the turn
+  CHECK_ANGLE(turned(TURN_LEFT), 90);
+  double before = heading;
+  startTurn(TURN_LEFT, STATE_LINE_FOLLOWING);
+  runFor(100);
+  gyroMisses = 1;  // reading it
+  runUntil(STATE_LINE_FOLLOWING, 3000);
+  runFor(1000);
+  CHECK_ANGLE(heading - before, 90);
+}
+
+// The wheels turn, but the measured angle never gets there: the robot must recover, and not trust the gyro again.
+void turnTimesOutAndTheNextIsTimed() {
+  startTurn(TURN_LEFT, STATE_LINE_FOLLOWING);
+  long ms = runUntil(STATE_BACKING_UP, 5000);
+  CHECK(ms >= TURN_TIMEOUT_MS && ms < TURN_TIMEOUT_MS + 100);
+  CHECK(runUntil(STATE_LINE_FOLLOWING, 3000) >= 0);
+  nextTurnIsTimed();
+}
+
+void turnThatNeverReachesItsAngleTimesOut() {  // the wheels slip
+  gyroFitted = true;
+  spinDps = 0;
+  boot();
+  turnTimesOutAndTheNextIsTimed();
+}
+
+void frozenGyroDoesNotEndTheRun() {
+  gyroFitted = true;
+  gyroGain = 0;
+  boot();
+  turnTimesOutAndTheNextIsTimed();
+}
+
+void gyroMountedUpsideDownDoesNotEndTheRun() {
+  gyroFitted = true;
+  gyroGain = -1;
+  boot();
+  turnTimesOutAndTheNextIsTimed();
+}
+
+void gyroThatRestartedIsWokenForTheNextTurn() {  // its 3.3 V dropped out for a moment: it answers, but sleeps
+  gyroFitted = true;
+  boot();
+  mpu = {};
+  CHECK_ANGLE(turned(TURN_LEFT), 90);
+}
+
+void gyroThatRestartsInATurnEndsItOnTheTimer() {  // asleep it reads 0, so the angle would never come
+  gyroFitted = true;
+  spinDps = 200;
+  boot();
+  unsigned long start = millis();
+  startTurn(TURN_LEFT, STATE_LINE_FOLLOWING);
+  runFor(150);
+  mpu = {};
+  CHECK(runUntil(STATE_LINE_FOLLOWING, 3000) >= 0);
+  CHECK(millis() - start < TURN_90_DURATION + 50);
+  nextTurnIsTimed();
+}
+
+// Turning sags a half-used pack. A turn that runs until TURN_TIMEOUT_MS does so for longer than BATT_LOW_READS allows.
+void wrongGyroOnAHalfUsedPackDoesNotEndTheRun() {
+  gyroFitted = true;
+  gyroGain = -1;
+  boot();
+  startTurn(TURN_LEFT, STATE_LINE_FOLLOWING);
+  packVolts = 6.7;
+  CHECK(runUntil(STATE_BACKING_UP, 5000) >= 0);
+  packVolts = 7.4;
+  CHECK(runUntil(STATE_LINE_FOLLOWING, 3000) >= 0);
+}
+
+void stalledTurnKeepsTheGyro() {  // the wheels are held, which says nothing against the gyro
+  gyroFitted = true;
+  spinDps = 200;
+  boot();
+  jammed[0] = jammed[1] = true;
+  startTurn(TURN_LEFT, STATE_LINE_FOLLOWING);
+  long ms = runUntil(STATE_BACKING_UP, 3000);
+  CHECK(ms > 200 && ms < 500);
+  jammed[0] = jammed[1] = false;
+  CHECK(runUntil(STATE_LINE_FOLLOWING, 3000) >= 0);
+  CHECK_ANGLE(turned(TURN_LEFT), 90);
+}
+
+// The junction cooldown is long enough for a timed turn and the drive out. A gyro turn takes longer, because it waits
+// until the robot is still. If that used up the cooldown, the next junction turn would come too early.
+void waitingAfterAGyroTurnDoesNotShortenTheDriveOut() {
+  gyroFitted = true;
+  spinLagMs = 150;
+  bootIntoCorridor(80);
+  walls(80, 80, 80);
+  CHECK(runUntil(STATE_TURNING, 1000) >= 0);
+  CHECK(runUntil(STATE_WALL_FOLLOWING, 3000) >= 0);
+  long ms = runUntil(STATE_TURNING, 5000);  // the sides stay open, so it turns again after the cooldown and JUNCTION_ENTRY_MM
+  long driveOut = JUNCTION_COOLDOWN_MS - TURN_90_DURATION, driveIn = 600;
+  CHECK(ms > driveOut + driveIn - 100 && ms < driveOut + driveIn + 200);
 }
 
 // IR calibration: which reading means tape?
@@ -1285,6 +1491,13 @@ const struct { const char* name; void (*run)(); } tests[] = {
   TEST(drivingBeforeATurnDoesNotCountTowardsTheExit), TEST(missedEchoesInACorridorAreNotACrossing),
   TEST(wallEdgesFlickeringAtTheExitAreNotAJunction),
   TEST(deadEndTurnsAround), TEST(stalledWheelInATurnIsCaught),
+  TEST(gyroTurnsAreRightAtNormalSpeed), TEST(gyroTurnsAreRightOnALowBattery), TEST(gyroTurnsAreRightOnAFullBattery),
+  TEST(rollingOnIsLearnedFromTheLastTurn), TEST(gyroTurnWaitsUntilTheRobotIsStill),
+  TEST(withoutAGyroTurnsAreTimed), TEST(gyroMovedWhileMeasuredAtRestIsNotUsed), TEST(gyroLostInATurnEndsItOnTheTimer),
+  TEST(oneLostGyroReadIsTriedAgain), TEST(turnThatNeverReachesItsAngleTimesOut), TEST(frozenGyroDoesNotEndTheRun),
+  TEST(gyroMountedUpsideDownDoesNotEndTheRun), TEST(gyroThatRestartedIsWokenForTheNextTurn), TEST(gyroThatRestartsInATurnEndsItOnTheTimer),
+  TEST(wrongGyroOnAHalfUsedPackDoesNotEndTheRun), TEST(stalledTurnKeepsTheGyro),
+  TEST(waitingAfterAGyroTurnDoesNotShortenTheDriveOut),
   TEST(tapeUnderOneMiddleSensorHigh), TEST(tapeUnderOneMiddleSensorLow),
   TEST(tapeUnderBothMiddleSensorsHigh), TEST(tapeUnderBothMiddleSensorsLow),
   TEST(tapeUnderAllSensorsHigh), TEST(tapeUnderAllSensorsLow),

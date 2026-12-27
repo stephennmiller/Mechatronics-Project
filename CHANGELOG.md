@@ -18,12 +18,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `hardware/shield/heat.py`: calculates how warm the shield gets from the tracks in `route.scr`, prints a table and draws a map (`heat.svg`). Needs numpy and clang++ (`heat.cpp`). The shield's own heat warms it by about 1 °C while the robot runs, and by 12 to 20 °C in a fault that holds the fuse at its rating. Calculated, not measured; the cooling and contact figures are guesses, marked in the script
 - Run log over Wi-Fi: after a finish or a fault the robot opens the network `MazeRobot` and serves the last 80 s or so of the run, the reason for the stop and the run's statistics at `http://192.168.4.1` (`RUN_LOG_ROWS`, `RUN_LOG_EVERY_MS` and `RUN_LOG_WIFI`, Section 3). The robot does not use Wi-Fi while it drives. The statistics are also printed over serial. On a bare UNO R4 WiFi a full log reaches a phone complete, in 2.3 s. Not tried on the moving robot ([#8](https://github.com/stephennmiller/Mechatronics-Project/issues/8))
 - Distance driven in the line maze and in the wall maze, as `line_mm` and `wall_mm` in the run statistics (serial monitor and run log). Checked in the simulator, not on the robot ([#31](https://github.com/stephennmiller/Mechatronics-Project/issues/31))
+- Gyro turns: with an optional MPU-6050 (Adafruit 3886) on the Qwiic bus, 90 and 180 degree turns end at the measured angle instead of after a fixed time. The robot measures the gyro at rest during calibration, stops the motors early by as much as it rolls on, and learns that amount from each turn. Without the gyro, or if it fails in a run, turns are timed as before and the serial monitor says so. In the simulator the average miss of a 90 degree turn drops from 11 to 2 degrees after the first turn, but a turn takes about 0.3 s longer, and the full run in 40 cm corridors, which nearly always fails, fails a little more often. Not tested on a robot. Holding a straight line with the gyro, a map of the maze and the shortest path back ([#10](https://github.com/stephennmiller/Mechatronics-Project/issues/10)) are later steps ([#20](https://github.com/stephennmiller/Mechatronics-Project/issues/20))
+- The simulator has a gyro too, with its own errors and noise. `sim/run.py gyro=0` runs every scenario without it
 
 ### Changed
 
+- A call on the Qwiic bus that hangs is now given up after 5 ms (`I2C_TIMEOUT_US`, Section 3) instead of 100 ms
 - CI now runs `test/run.sh` before it compiles, so a PR that breaks a tested decision fails `Build`. The Claude review prompt no longer says there are no tests
 - A direction change now also writes the MCP23008's direction register, one more I2C write. Unchanged directions still send nothing
 - The time between line and wall debug prints is now `DEBUG_PRINT_MS` in Section 3, still 200 ms ([#47](https://github.com/stephennmiller/Mechatronics-Project/issues/47))
+- Battery readings during a turn no longer count towards `BATT_LOW_READS`. A turn that runs into `TURN_TIMEOUT_MS` sags the pack for longer than those 4 readings and would have ended the run
 
 ### Fixed
 

@@ -23,7 +23,7 @@ stateDiagram-v2
     BACKING_UP --> TURNING : timer expires
     BACKING_UP --> ERROR : low battery
 
-    TURNING --> WALL_FOLLOWING : timer expires
+    TURNING --> WALL_FOLLOWING : angle reached and still (no gyro: timer expires)
     TURNING --> ERROR : low battery
 
     EXIT_FOUND --> [*]
@@ -34,7 +34,7 @@ stateDiagram-v2
 
 Each iteration of `loop()` follows these steps. Once the robot has stopped (`ERROR_STATE` or `EXIT_FOUND`) it only serves the run log (see below).
 
-1. **Check battery** -- every 500 ms, read the voltage divider on A4 against the internal 1.43 V reference (average of 8 samples). Enter `ERROR_STATE` after `BATT_LOW_READS` (4) readings in a row below `VOLTAGE_THRESHOLD`, so a dip from motor current does not end the run. A low first reading after a reset, with the motors still off, is enough by itself.
+1. **Check battery** -- every 500 ms, read the voltage divider on A4 against the internal 1.43 V reference (average of 8 samples). Enter `ERROR_STATE` after `BATT_LOW_READS` (4) readings in a row below `VOLTAGE_THRESHOLD`, so a dip from motor current does not end the run. Readings during a turn do not count. A low first reading after a reset, with the motors still off, is enough by itself.
 2. **Read all sensors** -- sample the 4 IR reflectance sensors (`readIRSensors()`) and one ultrasonic sensor per cycle with EMA filtering (`readUltrasonicSensors()`), then note them in the run log (`logRun()`).
 3. **Check stuck** -- if in `LINE_FOLLOWING` or `WALL_FOLLOWING`, compare current filtered distances against a stored snapshot. If nothing has changed by more than 2.0 cm for 3000 ms (and, with nothing in range ahead, the wheels are not turning), trigger recovery or escalate to `ERROR_STATE`. A wheel stall or an overlong turn triggers the same recovery.
 4. **Execute current state's logic** -- a `switch` on `currentState` dispatches to the appropriate handler (e.g., `followLine()`, `followWall()`, timer checks).
@@ -46,7 +46,7 @@ The stuck-detection watchdog monitors the robot using four independent signals:
 
 1. **Ultrasonic stagnation** -- during `LINE_FOLLOWING` and `WALL_FOLLOWING`, a snapshot of the `distFiltered[]` array is captured at watchdog start and whenever the robot re-enters a monitored state from a non-monitored state (e.g. returning to `WALL_FOLLOWING` after a turn). Each loop iteration, the watchdog compares current filtered distances against the snapshot. If no sensor value has changed by more than 2.0 cm for a continuous 3000 ms window, the robot is declared stuck. When nothing is within `WALL_FAR_THRESH` (50 cm) ahead, driving straight changes no distance (steady side walls, or open floor with no echo), so encoder edges on both sides also restart the window. With a wall in range ahead they do not, so wheels slipping against it still count as stuck.
 2. **PID-output saturation** -- during `LINE_FOLLOWING` and `WALL_FOLLOWING`, the watchdog tracks how long the PID control output stays within `STUCK_PID_THRESHOLD` of its +/- limit. Sustained saturation for 3000 ms indicates the robot is pushing against an obstacle it cannot overcome. The saturation timer resets whenever ultrasonic movement is detected.
-3. **Turn timeout** -- during `STATE_TURNING`, if a turn exceeds `TURN_TIMEOUT_MS` the robot is assumed physically unable to complete the rotation.
+3. **Turn timeout** -- during `STATE_TURNING`, if a turn exceeds `TURN_TIMEOUT_MS` the robot is assumed physically unable to complete the rotation. If the gyro was in use it may also be reading wrong, so turns are timed for the rest of the run.
 4. **Wheel stall** -- during `LINE_FOLLOWING`, `WALL_FOLLOWING` and `STATE_TURNING`, a side driven at `STALL_MIN_PWM` (120) or more with no encoder edge for `STALL_TIMEOUT_MS` (300 ms) is stalled. This protects the L298N, which a stalled pair of motors overloads. Backing up runs below `STALL_MIN_PWM` and is not checked.
 
 Recovery is handled by `startBackupAndTurn()`. The turn direction alternates with each retry: odd-numbered retries turn left, even-numbered retries turn right. This prevents the robot from repeating the same failed escape path. A retry counter tracks the number of recovery attempts within a 5000 ms cooldown window.
@@ -74,6 +74,16 @@ A wall closer than `FRONT_OBSTACLE_DIST` (15 cm) ahead stops the robot before an
 
 For `JUNCTION_COOLDOWN_MS` after the turn starts, new junctions are ignored. Steering is the same as anywhere else: on whichever walls are in sight, and straight ahead while there are none.
 
+## Turns
+
+`startTurn()` starts the motors and `turnDone()` (Section 8) decides every loop whether the turn is over.
+
+With the gyro it adds up the turn rate, less the rate measured at rest during calibration phase 1. It switches the motors off early, by the angle the robot will still roll on: the present rate times `turnCoastS`. Then it waits until the robot turns slower than `TURN_SETTLED_DPS`, works out how far it really rolled and uses that for the next turn. The first turn of a run has only the guess `TURN_COAST_MS`, so it is the least accurate. The wait makes a turn longer than a timed one, so the junction cooldown is extended by the difference.
+
+Turns are timed (`TURN_90_DURATION`) from the start if no gyro answers or the robot moved in phase 1, and for the rest of the run after two failed reads in a row or a turn that hits `TURN_TIMEOUT_MS`. The turn timer always runs along, so a turn that loses its gyro halfway ends on time. The gyro is woken again before every turn, because one that lost its 3.3 V for a moment still answers but reads 0. If that happens during a turn, the turn ends on time.
+
+Later steps, not built: holding a heading on straights, a map of the maze, and the shortest path back.
+
 ## Run Log
 
 `logRun()` adds a 20-byte row to a ring buffer of `RUN_LOG_ROWS` (400) every `RUN_LOG_EVERY_MS` (200 ms) and at every change of state, so it holds about the last 80 s. When it is full the oldest rows go, because the end of a run explains the stop. It also counts the run's statistics, except the distance driven in each maze, which `encoderUpdate()` adds up. `noteStop()` adds the last row, before the motors stop, and keeps the reason. It prints nothing, because serial output would delay the stop.
@@ -93,7 +103,7 @@ For `JUNCTION_COOLDOWN_MS` after the turn starts, new junctions are ignored. Ste
 | 5 | State Machine | State enum and `TurnDir` enum |
 | 6 | Global Instances | Motors, sensors, PID controllers, state variables |
 | 7 | Drive Helpers | Motor control functions (tank drive, brake, turn) |
-| 8 | Sensor Functions | IR and ultrasonic sensor reading |
+| 8 | Sensor Functions | IR, ultrasonic and gyro reading, end of a turn |
 | 9 | Line Following | PID-based line tracking |
 | 10 | Wall Following | PID-based wall tracking with junction detection |
 | 11 | State Transitions | Mode switching and exit detection |
