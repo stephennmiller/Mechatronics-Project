@@ -59,6 +59,18 @@ The distance snapshot and PID saturation timer are captured fresh whenever the r
 
 With a wall in sight on both sides, the robot steers for the middle, however wide the corridor is. Beside a single wall it keeps the distance it had in the middle, so it does not swerve when the other wall ends. `WALL_SETPOINT` (25 cm) is only used until both walls have been in sight once. With no wall on either side it drives straight.
 
+With the gyro it also steers back what its nose has swung (`gyroSwing()`, Section 8), by `KP_GYRO` PWM for each degree. The gyro shows a swing at once, the smoothed distances only later. It also works where no wall is in sight. A swing counts from the end of the last turn and is forgotten over about `GYRO_FORGET_S`, for two reasons: the gyro drifts, and which way the corridor runs is only known from the walls. So the walls decide where the robot drives, and the gyro only steadies it.
+
+The gyro does not steer:
+
+- before a turn has ended at its measured angle, because one mounted upside down would steer the robot into the wall
+- once `gyroGiveUp()` was called
+- while it reads exactly 0: it has restarted and is asleep, until the next turn wakes it
+- while it gives the same reading `GYRO_SAME_READS` times in a row: it hangs, and what it says about the nose is no longer true
+- in a loop where it does not answer, or was last read more than `GYRO_GAP_MS` ago; the swing then starts again from 0. A lost reading alone does not give the gyro up, but the next turn does if it is really gone
+
+This part of the steering is left out of the PID output that stuck detection watches.
+
 ## Junctions
 
 In `WALL_FOLLOWING`, a junction is open (more than `WALL_FAR_THRESH`, 50 cm) on both sides for `JUNCTION_ENTRY_MM` (200 mm) of driving: a T if there is a wall ahead, a four-way if not. The side sensors are ahead of the wheels, so at the first open reading the robot itself is still in the corridor and would clip the walls if it turned there. `junctionStrategy` picks the turn. Walls on both sides are a corridor. With only one side open, `STRATEGY_LEFT_WALL` turns left into an opening on the left and drives straight past one on the right, which it takes on the way back if straight on was a dead end. `STRATEGY_RIGHT_WALL` is the mirror image. The other two strategies pass every opening on one side. The sensor on the turning side must have seen a wall once before, so a dead or unplugged one is not taken for an opening. For the same reason the robot drives past an opening right where the tape ends. The raw side readings must agree with the filtered ones, so a missed echo does not look like a junction.
@@ -82,7 +94,7 @@ With the gyro it adds up the turn rate, less the rate measured at rest during ca
 
 Turns are timed (`TURN_90_DURATION`) from the start if no gyro answers or the robot moved in phase 1, and for the rest of the run after two failed reads in a row or a turn that hits `TURN_TIMEOUT_MS`. The turn timer always runs along, so a turn that loses its gyro halfway ends on time. The gyro is woken again before every turn, because one that lost its 3.3 V for a moment still answers but reads 0. If that happens during a turn, the turn ends on time.
 
-Later steps, not built: holding a heading on straights, a map of the maze, and the shortest path back.
+Later steps, not built: holding a heading in the line maze, a map of the maze, and the shortest path back.
 
 ## Run Log
 
@@ -103,7 +115,7 @@ Later steps, not built: holding a heading on straights, a map of the maze, and t
 | 5 | State Machine | State enum and `TurnDir` enum |
 | 6 | Global Instances | Motors, sensors, PID controllers, state variables |
 | 7 | Drive Helpers | Motor control functions (tank drive, brake, turn) |
-| 8 | Sensor Functions | IR, ultrasonic and gyro reading, end of a turn |
+| 8 | Sensor Functions | IR, ultrasonic and gyro reading, end of a turn, swing of the nose |
 | 9 | Line Following | PID-based line tracking |
 | 10 | Wall Following | PID-based wall tracking with junction detection |
 | 11 | State Transitions | Mode switching and exit detection |
