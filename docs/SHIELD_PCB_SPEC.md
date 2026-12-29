@@ -190,4 +190,4 @@ Silkscreen:
 - [ ] **UNO reset button** can still be reached with the shield on.
 - [ ] **Course rules** allow a custom board, and the deadline leaves time for a second order.
 
-**Don't cut the harness yet.** The current cut list runs power and signal to separate places on the proto shield. This board puts them in one plug per module, so the CAD wire routes and the cut list must be regenerated once the connector positions are fixed. To keep the existing harness plan, the board would have to copy the proto shield's 2×13 bus and stacking sockets, which loses most of the benefit.
+**The harness cut list now matches this board,** with one cable per plug. It is kept with the CAD files, not in this repo. Confirm the pin orders above before you cut anything. The lengths are estimates (±2 cm), so try one cable of each kind on the robot before cutting the rest.

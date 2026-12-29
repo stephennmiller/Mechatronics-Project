@@ -121,7 +121,7 @@ void measureFinalCoast();
 // Board: Arduino UNO R4 WiFi (5 V I/O). PWM-capable pins are
 // 3, 5, 6, 9, 10 and 11, so ENA/ENB must be on two of those.
 // Direction pins (IN1-IN4) are on an MCP23008 I/O expander on the
-// proto shield, reached over the Qwiic socket (Wire1, 3.3 V).
+// shield, reached over the Qwiic socket (Wire1, 3.3 V).
 // That frees native pins with hardware interrupts for the wheel
 // encoders, which must count while loop() blocks on the ultrasonics.
 //
@@ -145,7 +145,7 @@ void measureFinalCoast();
 #define EXP_IN3  2    // Left Direction 1  (MCP23008 GP2)
 #define EXP_IN4  3    // Left Direction 2  (MCP23008 GP3)
 
-// MCP23008 on the proto shield: A0-A2 tied to GND, powered from Qwiic 3.3 V.
+// MCP23008 on the shield: A0-A2 tied to GND, powered from Qwiic 3.3 V.
 // A 3.3 V high is above the L298's 2.3 V input-high minimum.
 #define EXP_ADDR      0x20
 #define EXP_REG_IODIR 0x00
