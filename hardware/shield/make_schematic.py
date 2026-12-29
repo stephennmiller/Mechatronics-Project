@@ -124,7 +124,7 @@ PARTS = {
     'J10': load('J10', 'ENCODER', 'ENC RF', 10, 31, 'right front'), 'J11': load('J11', 'ENCODER', 'ENC RR', 10, 23, 'right rear'),
     'J1': load('J1', 'ULTRASONIC', 'US FRONT', 80, 83), 'J2': load('J2', 'ULTRASONIC', 'US LEFT', 80, 75), 'J3': load('J3', 'ULTRASONIC', 'US RIGHT', 80, 67),
     'A1': ('UNO_R4', 'UNO R4 WIFI', [(46, 66, 'male headers J16-J19, soldered from the top'), (S2 + 42, 74, '')]),
-    'J15': ('QWIIC', 'SM04B-SRSS-TB', [(70, 48, 'cable to UNO Qwiic'), (S2 + 22, 44, '3.3 V from the UNO Qwiic')]),
+    'J15': ('QWIIC', 'SM04B-SRSS-TB', [(70, 48, 'cable to gyro, else UNO'), (S2 + 22, 44, '3.3 V from the UNO Qwiic')]),
     'R3': ('RESISTOR', '4k7', [(79, 53, '')]), 'R4': ('RESISTOR', '4k7', [(83, 53, '')]),
     'IC1': ('MCP23008', 'MCP23008-E/P', [(100, 49, ''), (S2 + 55, 44, 'A0-A2 low: address 0x20')]),
     'R5': ('RESISTOR', '10k', [(109, 56, '')]), 'R6': ('RESISTOR', '10k', [(109, 33, '')]),
