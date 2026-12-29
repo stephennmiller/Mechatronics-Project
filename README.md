@@ -42,12 +42,15 @@ This project implements a maze-solving robot using an Arduino UNO R4 WiFi. The r
 | 4 | Ceramic capacitors, 100 nF, 50 V | Motor noise suppression | One soldered across each motor's tabs |
 | 2 | Resistors for voltage divider, 56k + 10k | Battery monitoring | Scale the pack down to under 1.43 V for analog pin A4; on the shield, with 100 nF from A4 to GND |
 | 1 | Robot chassis / frame | Structure | Must fit 4 motors, sensors, and the UNO R4 |
-| 1 | Arduino Proto Shield Rev3 + stacking headers | Carries the MCP23008, 5V/GND bus, battery divider and ENA/ENB pull-downs | Build steps and hole map: [docs/SHIELD_BUILD.md](docs/SHIELD_BUILD.md) |
+| 1 | Maze Robot Shield V1.1, our own board | Carries the MCP23008, battery divider and ENA/ENB pull-downs, and has a plug for every sensor and the motor driver | Not ordered or tested yet. Order files: [hardware/shield/](hardware/shield/). Parts and plugs: [docs/SHIELD_PCB_SPEC.md](docs/SHIELD_PCB_SPEC.md). The older hand-wired version: [docs/SHIELD_BUILD.md](docs/SHIELD_BUILD.md) |
+| 1 | Qwiic cable, plugs at both ends | Joins the UNO to the shield | The gyro needs a second one |
 | 1 | MCP23008-E/P (DIP-18) + 2× 4.7 kΩ + 100 nF | L298N direction pins over Qwiic | On the shield |
-| 1 | Adafruit 3886 (MPU-6050 gyro) + Qwiic cable, optional | Ends turns at the right angle, steadies the steering in the wall maze | Flat on the top deck, see the wiring below |
+| 1 | Adafruit 3886 (MPU-6050 gyro) + second Qwiic cable, optional | Ends turns at the right angle, steadies the steering in the wall maze | Flat on the top deck, see the wiring below |
 | - | Dupont jumper wires, standoffs | Wiring | As needed for connections |
 
 ### Wiring Summary
+
+Pin numbers are the UNO's. On the shield every sensor and the L298N has its own plug, listed in [docs/SHIELD_PCB_SPEC.md](docs/SHIELD_PCB_SPEC.md#2-connectors).
 
 **Motor Drivers (L298N):**
 
@@ -58,7 +61,7 @@ This project implements a maze-solving robot using an Arduino UNO R4 WiFi. The r
 
 - The L298N sits with its power terminals toward the front, so OUT1/OUT2 are on the robot's right. If you mount it the other way round, the sides swap
 - Before soldering, find each motor's M+ tab: put 3–6 V across the two tabs and note which one is on + when the wheel turns forward. Wire M+ to OUT1 (right) or OUT3 (left), and the other tab to OUT2 or OUT4. The front and rear motors of a side sit turned round from each other, so their M+ tabs are at different heights. Wired alike by height, the two motors would push against each other
-- IN1–IN4 come from an MCP23008 I/O expander on a proto shield, wired to the UNO's Qwiic socket (`Wire1`, 3.3 V, address 0x20: A0–A2 to GND, RESET to 3.3 V, 4.7 kΩ pull-ups on SDA/SCL, 100 nF across VDD/VSS). A 3.3 V high is above the L298's 2.3 V input threshold
+- IN1–IN4 come from an MCP23008 I/O expander on the shield, which a Qwiic cable joins to the UNO's Qwiic socket (`Wire1`, 3.3 V, address 0x20: A0–A2 to GND, RESET to 3.3 V, 4.7 kΩ pull-ups on SDA/SCL, 100 nF across VDD/VSS). A 3.3 V high is above the L298's 2.3 V input threshold
 - If the expander does not answer at startup, or stops answering during a run, the robot stops and enters the error state
 
 - Connect the L298N's `VCC` to the battery pack positive terminal (through the fuse, then the power switch)
@@ -68,7 +71,7 @@ This project implements a maze-solving robot using an Arduino UNO R4 WiFi. The r
 - **Never plug an adapter into the UNO's DC jack while the battery is connected.** The jack is wired to `VIN`, so the adapter would push current into the pack with no charge control, and a lithium pack can catch fire. Tape over the jack
 - Two TT motors per channel can draw ~2 A at stall, the L298N's per-channel limit. The firmware backs off when a side driven at `STALL_MIN_PWM` or more has no encoder edges for `STALL_TIMEOUT_MS`; slower stalls are not caught, so don't hold the robot stalled
 - The ENA/ENB jumpers must be **removed** — the PWM pins replace them
-- 10 kΩ pull-downs from D5 (ENA) and D6 (ENB) to GND sit on the proto shield ([docs/SHIELD_BUILD.md](docs/SHIELD_BUILD.md)). While the UNO resets or takes an upload the PWM pins float, and the MCP23008 (RESET tied to 3.3 V) keeps driving the last direction; the pull-downs keep both channels off until `setup()` drives the PWM pins
+- 10 kΩ pull-downs from D5 (ENA) and D6 (ENB) to GND sit on the shield (R5 and R6). While the UNO resets or takes an upload the PWM pins float, and the MCP23008 (RESET tied to 3.3 V) keeps driving the last direction; the pull-downs keep both channels off until `setup()` drives the PWM pins
 
 **Gyro (Adafruit 3886, MPU-6050), optional:**
 
@@ -126,11 +129,11 @@ The six status indicators are drawn on the UNO R4 WiFi's built-in 12x8 LED matri
 | 5 | Right | Following right wall |
 | 6 | Left | Following left wall |
 
-D0 is a wheel encoder input; D1, D7 and D13 are free (USB serial on the R4 does not use D0/D1). The proto shield has a window over the LED matrix so the status blocks stay visible.
+D0 is a wheel encoder input; D1, D7 and D13 are free (USB serial on the R4 does not use D0/D1). The shield has a window over the LED matrix so the status blocks stay visible.
 
 **Battery Monitor:**
 
-- Voltage divider from battery positive to pin A4 (on the shield; battery lead plugs into its VBAT/GND header)
+- Voltage divider from battery positive to pin A4 (on the shield; the battery wires go into its screw terminal J14)
 - Formula: `R2 / (R1 + R2)` must scale the max battery voltage to under 1.43 V, the UNO R4's internal reference. A4 is read against that reference, not the 5 V rail, which sags when the motors stall
 - R1 = 56k, R2 = 10k → 8.4 V * 10/(56+10) = 1.27 V at the pin
 - C6, 100 nF from A4 to GND, filters motor noise

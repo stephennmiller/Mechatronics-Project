@@ -69,6 +69,7 @@ Rules that are easy to get wrong:
 
 - **Qwiic needs its own cable.** The firmware talks to the MCP23008 on `Wire1`, which is only on the UNO's Qwiic socket. The SDA/SCL pins on the UNO header are a different bus. Leave them unconnected.
 - **The gyro board sits between the UNO and J15.** In the CAD model, one 200 mm cable (JST-SH plugs at both ends) joins the UNO to the gyro board (MPU-6050, address 0x68) and a second joins the gyro board to J15. Without the gyro board, one cable joins the UNO straight to J15. The longer cables are not tested at the firmware's 400 kHz. If the expander stops answering, set `EXP_I2C_HZ` (Section 3) to 100000.
+- **Fit R3 and R4, although the UNO has its own pull-ups.** Those are 5.1 kΩ, too weak for 400 kHz over the cables. The lines may take 300 ns at most to rise. By calculation, with a guessed 130 pF of wiring and the gyro board fitted, they take about 370 ns without R3 and R4, and 220 ns with them. Whichever chip pulls a line low then sinks about 2.7 mA, of the 3 mA that I²C allows: 1.5 mA from the three pull-ups on the cable side (4.7, 5.1 and 10 kΩ), plus 1.2 mA through the level shifters from the pull-ups behind them (5.1 kΩ to 5 V on the UNO, 10 kΩ to 3.3 V on the gyro board). So add no other board with pull-ups.
 - **Keep 3V3_QWIIC separate** from +5V and from the UNO header's 3V3 pin.
 - **Take +5V from the 5V pin, not IOREF.** Leave IOREF, RESET, AREF, 3V3 and the spare pins unconnected.
 - **No motor current on this board.** The battery and motor grounds meet at the L298N GND terminal. Only logic and sense current returns through J13 and J14.
@@ -183,10 +184,10 @@ Silkscreen:
 ## 9. Confirm before drawing or ordering
 
 - [ ] **Module pin orders.** Read the silkscreen on your actual HC-SR04, IR, encoder and L298N boards. Sellers vary, and section 2 depends on it.
-- [ ] **The circuit works on a breadboard** with the current firmware. Check whether the UNO's Qwiic bus already has pull-ups: with the board unpowered and no cable fitted, measure from SDA and SCL to 3V3. If it does, R3 and R4 sit in parallel with them, which is usually harmless, or can be left unfitted.
+- [ ] **The circuit works on a breadboard** with the current firmware. Fit R3 and R4 there too (section 3).
 - [ ] **All connectors fit** around the LED window, with plugs fitted (section 6).
 - [x] **Jack and header heights** on the real UNO. A printed mock sits fully down on the sockets and clears the jack by about 0.3 mm (section 6). That is an estimate from photos, so when the real board arrives, check that a slip of paper still slides between it and the jack with the tape on.
 - [ ] **UNO reset button** can still be reached with the shield on.
 - [ ] **Course rules** allow a custom board, and the deadline leaves time for a second order.
 
-**Don't cut the harness yet.** The current cut list runs power and signal to separate places on the proto shield. This board puts them in one plug per module, so the CAD wire routes and the cut list must be regenerated once the connector positions are fixed. To keep the existing harness plan, the board would have to copy the proto shield's 2×13 bus and stacking sockets, which loses most of the benefit.
+**The harness cut list now matches this board,** with one cable per plug. It is kept with the CAD files, not in this repo. Confirm the pin orders above before you cut anything. The lengths are estimates (±2 cm), so try one cable of each kind on the robot before cutting the rest.
