@@ -1377,6 +1377,89 @@ void twoLostWritesInATurnStopTheRobot() {  // even if the chip answers the other
   CHECK(pwm[0] == 0 && pwm[1] == 0);
 }
 
+// The gyro was cut off in the middle of a reading and holds the data line low
+const char* const READING_OF_0 = "000000001";  // the longest it can hold it: 8 bits, then it waits for an answer
+
+void dataLineHeldAtStartUpIsFreed() {  // the UNO was reset, but the gyro was not
+  gyroFitted = true;
+  Wire1.unsent = READING_OF_0;
+  boot();
+  CHECK(currentState == STATE_LINE_FOLLOWING);
+  CHECK(Wire1.hz == EXP_I2C_HZ && !Wire1.misused);
+  CHECK_ANGLE(turned(TURN_LEFT), 90);
+}
+
+void dataLineHeldAgainByTheNextBitIsFreed() {  // high for one bit is not yet free
+  boot();
+  Wire1.unsent = "0100000001";
+  CHECK(i2cStart());
+  CHECK(Wire1.unsent.empty());
+}
+
+void linesHeldByTheDriverAreFreed() {  // its try moved the gyro on to a 1, so the data line is free once the driver lets go
+  boot();
+  driveTank(80, 80);
+  Wire1.unsent = "01";
+  Wire1.driverHangs = true;
+  driveTank(-100, 100);
+  CHECK(directionBits == ((1 << EXP_IN4) | (1 << EXP_IN1)));
+  CHECK(pwm[0] == 100 && pwm[1] == 100);
+}
+
+void dataLineHeldInATurnDoesNotEndTheRun() {
+  gyroFitted = true;
+  boot();
+  startTurn(TURN_LEFT, STATE_LINE_FOLLOWING);
+  runFor(100);
+  Wire1.unsent = READING_OF_0;
+  CHECK(runUntil(STATE_LINE_FOLLOWING, 3000) >= 0);
+  runFor(500);
+  CHECK(currentState == STATE_LINE_FOLLOWING);
+  CHECK(pwm[0] > 0 && pwm[1] > 0 && (directionBits & 15) == 5);
+}
+
+void dataLineIsFreedWithinAMillisecond() {  // the motors are running
+  boot();
+  driveTank(80, 80);
+  Wire1.unsent = READING_OF_0;
+  unsigned long before = clockUs;
+  driveTank(-100, 100);
+  CHECK(clockUs - before < 1000);
+  CHECK(directionBits == ((1 << EXP_IN4) | (1 << EXP_IN1)));
+  CHECK(pwm[0] == 100 && pwm[1] == 100);
+  CHECK(Wire1.hz == EXP_I2C_HZ && !Wire1.misused);
+}
+
+void dataLineHeldForGoodStopsTheRobot() {
+  boot();
+  driveTank(80, 80);
+  Wire1.unsent = "0";
+  driveTank(-100, 100);
+  CHECK(pwm[0] == 0 && pwm[1] == 0);
+  step();
+  CHECK(currentState == STATE_ERROR);
+  CHECK(printed("MCP23008 expander stopped answering"));
+  CHECK(Wire1.clocks == 9);  // tried once, not again while stopping
+}
+
+void dataLineHeldForGoodAtStartUpStopsTheRobot() {
+  Wire1.unsent = "0";
+  setup();
+  CHECK(currentState == STATE_ERROR);
+  CHECK(printed("MCP23008 expander not found"));
+  CHECK(Wire1.clocks == 9);
+}
+
+void silentExpanderOnAFreeBusIsNotClocked() {
+  boot();
+  driveTank(80, 80);
+  expanderWorks = false;
+  driveTank(-100, 100);
+  step();
+  CHECK(currentState == STATE_ERROR);
+  CHECK(Wire1.clocks == 0);
+}
+
 void drivingStraightOnSendsNothingToTheExpander() {
   boot();
   runFor(1000);
@@ -1767,6 +1850,9 @@ const struct { const char* name; void (*run)(); } tests[] = {
   TEST(eachSideDrivesTheMotorsWiredToIt), TEST(expanderRestartRecoversOnTheNextDirectionChange), TEST(expanderRestartOnTheLineDoesNotEndTheRun),
   TEST(unansweredDirectionRegisterWriteStopsTheRobot), TEST(drivingStraightOnSendsNothingToTheExpander),
   TEST(oneLostWriteDoesNotSpoilALeftTurn), TEST(oneLostWriteDoesNotSpoilARightTurn), TEST(twoLostWritesInATurnStopTheRobot),
+  TEST(dataLineHeldAtStartUpIsFreed), TEST(dataLineHeldAgainByTheNextBitIsFreed), TEST(linesHeldByTheDriverAreFreed), TEST(dataLineHeldInATurnDoesNotEndTheRun),
+  TEST(dataLineIsFreedWithinAMillisecond), TEST(dataLineHeldForGoodStopsTheRobot), TEST(dataLineHeldForGoodAtStartUpStopsTheRobot),
+  TEST(silentExpanderOnAFreeBusIsNotClocked),
   TEST(runIsLoggedFiveTimesASecond), TEST(stateChangeIsLoggedAtOnce), TEST(lastRowShowsTheMomentBeforeTheStop),
   TEST(motorsStopBeforeAnythingIsPrinted), TEST(rowShowsWhatTheRobotKnows), TEST(statesAreNamedRight),
   TEST(coastingTicksKeepTheirDirection), TEST(brakingTicksAreCounted), TEST(lineCorrectionStillCountsForward), TEST(robotMovedByHandIsNotCounted),
