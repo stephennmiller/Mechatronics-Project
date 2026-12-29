@@ -19,6 +19,7 @@ This project implements a maze-solving robot using an Arduino UNO R4 WiFi. The r
 - **Togglable debug output** — `#define DEBUG` compiles serial output in or out
 - **Per-motor trim offsets** — compensate for physical motor differences without changing PID gains
 - **Turns measured by a gyro (optional)** — 90 and 180 degree turns end at the measured angle; without the gyro they are timed
+- **Steering by the gyro (optional)** — in the wall maze the robot also steers back as soon as its nose swings round, before the walls show it
 - **L298N short-brake** — active braking for faster stops
 
 ## Hardware
@@ -43,7 +44,7 @@ This project implements a maze-solving robot using an Arduino UNO R4 WiFi. The r
 | 1 | Robot chassis / frame | Structure | Must fit 4 motors, sensors, and the UNO R4 |
 | 1 | Arduino Proto Shield Rev3 + stacking headers | Carries the MCP23008, 5V/GND bus, battery divider and ENA/ENB pull-downs | Build steps and hole map: [docs/SHIELD_BUILD.md](docs/SHIELD_BUILD.md) |
 | 1 | MCP23008-E/P (DIP-18) + 2× 4.7 kΩ + 100 nF | L298N direction pins over Qwiic | On the shield |
-| 1 | Adafruit 3886 (MPU-6050 gyro) + Qwiic cable, optional | Ends turns at the right angle | Flat on the top deck, see the wiring below |
+| 1 | Adafruit 3886 (MPU-6050 gyro) + Qwiic cable, optional | Ends turns at the right angle, steadies the steering in the wall maze | Flat on the top deck, see the wiring below |
 | - | Dupont jumper wires, standoffs | Wiring | As needed for connections |
 
 ### Wiring Summary
@@ -74,7 +75,7 @@ This project implements a maze-solving robot using an Arduino UNO R4 WiFi. The r
 - Mount it flat on the top deck, chip side up. Which way it points does not matter. If it has to go upside down, set `GYRO_SIGN` to -1 (Section 3)
 - It goes between the UNO and the shield: one Qwiic cable from the UNO's Qwiic socket to the gyro, one from the gyro to the shield. That gives it 3.3 V and `Wire1`. Its address is 0x68 (leave `AD0` open), so it does not clash with the MCP23008
 - **A loose plug there also cuts off the MCP23008**, and without that the robot stops with an error. Fix both cables so they can't shake loose
-- Without the gyro, or if it stops answering, turns are timed (`TURN_90_DURATION`) for the rest of the run. The robot drives on, and the serial monitor says `GYRO off, turns are timed` and why
+- Without the gyro, or if it stops answering, turns are timed (`TURN_90_DURATION`) and only the walls steer for the rest of the run. The robot drives on, and the serial monitor says `GYRO off, turns are timed` and why
 
 **IR Sensors:**
 
@@ -190,7 +191,7 @@ It prints a pass or fail for each scenario and writes `sim/out/replay.html`; ope
 sim/run.py my_maze.txt cell=45 speed=300
 ```
 
-Without a maze file the settings (all but `cell`) apply to every scenario. This runs them all without the gyro, so turns are timed:
+Without a maze file the settings (all but `cell`) apply to every scenario. This runs them all without the gyro, so turns are timed and only the walls steer:
 
 ```bash
 sim/run.py gyro=0
@@ -200,15 +201,16 @@ The robot's shape and sensor positions come from the CAD model. Its speed, motor
 
 What the gyro changes in the simulator, with robots that differ in speed, grip and gyro error:
 
-| | Timed turns | Gyro turns |
-| --- | --- | --- |
-| 90 degree turns, average miss (worst) | 11° (39°) | 2° (7°); the first turn of a run 8° (19°) |
-| 180 degree turns, average miss (worst) | 23° (76°) | 3° (9°) |
-| Time for a 90 degree turn | 0.3 s | 0.6 s, because it waits until the robot is still |
-| Wall maze runs without a fault, 60 cm corridors | 94% | 99% |
-| Wall maze runs without a fault, 40 cm corridors | 75% | 84% |
+| | No gyro | Gyro for turns only (`KP_GYRO` 0) | Gyro for turns and steering |
+| --- | --- | --- | --- |
+| 90 degree turns, average miss (worst) | 11° (39°) | 2° (7°); the first turn of a run 8° (19°) | the same |
+| 180 degree turns, average miss (worst) | 23° (76°) | 3° (9°) | the same |
+| Time for a 90 degree turn | 0.3 s | 0.6 s, because it waits until the robot is still | the same |
+| Wall maze runs without a fault, 60 cm corridors | 94% | 99% | 2199 of 2200 |
+| Wall maze runs without a fault, 40 cm corridors | 75% | 84% | 85% |
+| Full run (line, then maze) without a fault, 60 cm corridors, 400 robots | 92% | 96% | 100% |
 
-Not everything gets better. The full run with 40 cm corridors nearly always fails, with the gyro (5.5% succeed) more often than without (9.5%), and the four-way with 40 cm corridors fails 6 to 8 times in 10 either way. In a four-way with 50 cm corridors 5 of 200 robots got stuck for good, against 2 with timed turns, because a gyro turn keeps pushing when the tail catches a corner; still, 194 instead of 160 got through without a fault. None of this has been measured on a real robot.
+Not everything gets better. The full run with 40 cm corridors nearly always fails, with the gyro (8% succeed) or without (9.5%), and the four-way with 40 cm corridors fails 6 to 8 times in 10 either way. In a four-way with 50 cm corridors 3 of 200 robots got stuck for good, against 2 without the gyro, because a gyro turn keeps pushing when the tail catches a corner; still, 197 instead of 160 got through without a fault. In a four-way with 80 cm corridors the steering makes failures a little more frequent (36% instead of 32%), unless `JUNCTION_COOLDOWN_MS` is raised to about 3000. None of this has been measured on a real robot.
 
 ## Place Network (experimental)
 
@@ -257,9 +259,10 @@ Tune these values in **Section 3** of `MazeRobot.ino`:
 | `TRIM_*` | If the robot drifts, adjust per-motor offsets (+/- 30). |
 | `TURN_90_DURATION` | Run a turn test and adjust until the robot turns exactly 90 degrees. With a gyro it is only the fallback: to tune it, take the gyro out and plug the shield's Qwiic cable straight into the UNO. |
 | `LINE_SEARCH_MS` | How long the robot spins to look for a lost line (the same as `TURN_90_DURATION`). Lower it if it finds the tape it came from and drives back, raise it if it stops short of the line at a square corner. |
-| `GYRO_SIGN` | -1 if the gyro is mounted upside down. With the wrong sign the first turn runs for 2 s, then turns are timed. |
+| `GYRO_SIGN` | -1 if the gyro is mounted upside down. With the wrong sign the first turn runs for 2 s, then the gyro is not used again in that run. |
 | `GYRO_LSB_PER_DPS` | If gyro turns all end the same amount off, scale it: turns that end at 93 instead of 90 degrees need 32.8 × 90/93. |
-| `JUNCTION_ENTRY_MM` | How far to drive into a junction before turning (200, for 50-60 cm corridors; try 300 for 70-80 cm). Raise it if the tail clips the corridor walls, lower it if the nose hits the far wall. Calibrate `TURN_90_DURATION` first. |
+| `KP_GYRO` | How hard the robot steers back when its nose swings round (4 = 40 PWM for 10 degrees). A first guess: lower it if the nose shakes or the robot is slow back to the middle, 0 switches it off. Set `TRIM_*` and tune `KP/KD_WALL` first, with this at 0. |
+| `JUNCTION_ENTRY_MM` | How far to drive into a junction before turning (200, for 50-60 cm corridors; try 300 for 70-80 cm, and `JUNCTION_COOLDOWN_MS` 3000 for 80 cm). Raise it if the tail clips the corridor walls, lower it if the nose hits the far wall. Calibrate `TURN_90_DURATION` first. |
 | `JUNCTION_MIN_MM` | How far both sides must stay open before a wall ahead counts as a T-junction (100). Lower it if the robot takes the wrong turn at a T in corridors narrower than 45 cm. |
 | `EXIT_CONFIRM_MM` | How far to drive in the open before calling it the exit (700). Keep it longer than your corridors are wide. |
 | `KP/KI/KD_LINE/WALL` | Start with Kp only, increase until oscillation, back off 20%, then add Kd and Ki. |
@@ -321,7 +324,7 @@ The sketch is organized into numbered sections:
 5. **State Machine** — `RobotState` enum
 6. **Global Instances** — motors, sensors, PID controllers
 7. **Drive Helpers** — `driveTank()`, `driveStop()`, `startTurn()`
-8. **Sensor Functions** — IR, ultrasonic and gyro reading, end of a turn
+8. **Sensor Functions** — IR, ultrasonic and gyro reading, end of a turn, swing of the nose
 9. **Line Following** — PID line tracking with line-loss handling
 10. **Wall Following** — PID wall tracking with junction detection
 11. **State Transitions** — overlap zone detection, exit detection

@@ -152,8 +152,8 @@ void measureFinalCoast();
 #define EXP_REG_OLAT  0x0A
 
 // Optional gyro: MPU-6050 (Adafruit 3886), flat on the top deck, AD0 open. It measures how far the robot
-// has turned; without it turns are timed. It shares Wire1 (3.3 V) with the MCP23008 through chained Qwiic
-// cables, so a loose plug can also cut off the MCP23008, and that does stop the robot.
+// has turned; without it turns are timed and only the walls steer. It shares Wire1 (3.3 V) with the MCP23008
+// through chained Qwiic cables, so a loose plug can also cut off the MCP23008, and that does stop the robot.
 #define GYRO_ADDR       0x68
 #define GYRO_REG_FILTER 0x1A   // CONFIG
 #define GYRO_REG_RANGE  0x1B   // GYRO_CONFIG
@@ -255,6 +255,13 @@ static_assert(BACKUP_SPEED >= ENC_MIN_REVERSE_PWM && TURN_SPEED >= ENC_MIN_REVER
                                   // first turn only: every turn measures it for the next (0 to twice this)
 #define TURN_SETTLED_DPS     20   // Slower than this after a turn = still enough to drive on
 #define TURN_MOVING_MS      100   // This long into a turn the robot surely moves, so a gyro that reads 0 has restarted
+
+// -- Gyro Steering (wall maze) --
+// The gyro notices that the nose swings round before the walls do. Not yet tuned on the robot.
+#define KP_GYRO             4.0   // PWM per degree the nose has swung. 0 = off; lower it if the robot shakes its nose or is slow back to the middle
+#define GYRO_FORGET_S       2.0   // A swing is forgotten over about this long, so that the gyro's drift does not add up
+#define GYRO_GAP_MS         100   // Not read for longer than this: start again from 0, nobody knows what the nose did meanwhile
+#define GYRO_SAME_READS       6   // This many equal readings in a row: the gyro hangs. A working one always flickers a little
 
 // -- IR Sensor Calibration --
 // Hardcoded defaults (fallback if auto-calibration fails)
@@ -827,6 +834,8 @@ unsigned long turnReadUs = 0;       // micros() of the last reading
 bool turnRollingOn = false;         // The motors are off, the robot still swings round
 float stopAngle = 0, stopRate = 0;  // turnAngle and turnRate when they were switched off
 float turnCoastS = TURN_COAST_MS / 1000.0;  // Rolling on, learned from the last turn
+bool gyroProven = false;            // A turn has ended at its measured angle, so the gyro works and GYRO_SIGN is right
+float swing = 0;                    // Degrees the nose has swung to the left since the last turn (see gyroSwing())
 
 // --- Junction Strategy ---
 // Controls turn direction at T-junctions, four-ways and side openings.
@@ -1073,7 +1082,7 @@ bool gyroWake() {
          i2cWriteReg(GYRO_ADDR, GYRO_REG_RANGE, GYRO_RANGE_1000);
 }
 
-// gyroGiveUp: turns are timed for the rest of the run. The robot drives on.
+// gyroGiveUp: turns are timed and only the walls steer for the rest of the run. The robot drives on.
 void gyroGiveUp(const char* why) {
   gyroOk = false;
   DEBUG_PRINT("GYRO off, turns are timed: ");
@@ -1150,8 +1159,29 @@ bool turnDone() {
   }
   // The junction cooldown allows for a timed turn: what this one took longer must not shorten the drive out
   junctionCooldown.startTime += millis() - stateTimer.startTime - stateTimer.duration;
+  gyroProven = true;
+  swing = 0;
   DEBUG_PRINTF("Turned %d of %d deg, rolls on %d ms\n", (int)turnAngle, (int)turnTarget, (int)(turnCoastS * 1000));
   return true;
+}
+
+// gyroSwing: call every loop while following walls. Returns how far the nose has swung to the left since the last turn,
+// in degrees, slowly forgotten. 0 without a gyro and until one has measured a whole turn, because a gyro mounted upside
+// down would steer the robot into the wall. After a lost reading it starts again from 0; the next turn finds out if the gyro is gone.
+float gyroSwing() {
+  static float lastRate = 0;
+  static unsigned int same = 0;
+  float rate;
+  if (!gyroOk || !gyroProven || !gyroRead(&rate)) return swing = 0;
+  same = (rate == lastRate) ? same + 1 : 1;
+  lastRate = rate;
+  if (rate == 0) rate = gyroRest;  // Exactly 0 is a gyro that restarted and is asleep: no swing. The next turn wakes it
+  unsigned long now = micros();
+  float seconds = (now - turnReadUs) / 1e6f;
+  turnReadUs = now;
+  if (seconds > GYRO_GAP_MS / 1000.0f || same >= GYRO_SAME_READS) return swing = 0;
+  swing = (swing + (rate - gyroRest) * seconds) * (1 - seconds / GYRO_FORGET_S);
+  return swing;
 }
 
 // updatePlace: every PLACE_EVERY_MS while wall following, note the distances and
@@ -1475,7 +1505,8 @@ void followLine() {
 //   2. Check for front obstacle -> back up and turn if found
 //   3. Note which wall is the near one (the fallback for step 2)
 //   4. Adjust speed for tight corridors
-//   5. Run PID on the distance from the middle -> apply speed differential
+//   5. Run PID on the distance from the middle, steer back what the gyro
+//      says the nose has swung -> apply speed differential
 //
 // JUNCTION HANDLING:
 //   Turn direction at junctions is determined by junctionStrategy
@@ -1630,11 +1661,14 @@ void followWall() {
   bool leftWall  = left  < WALL_FAR_THRESH && dist[US_LEFT]  < WALL_FAR_THRESH;
   bool rightWall = right < WALL_FAR_THRESH && dist[US_RIGHT] < WALL_FAR_THRESH;
 
+  // Steer back what the nose has swung. Not part of lastPidOutput: that is for checkStuck(), which looks for a robot held off its line.
+  int steerBack = KP_GYRO * gyroSwing();
+
   // In or leaving a junction there may be no wall at all: drive straight
   if (!leftWall && !rightWall) {
     pidReset(&pidWall);
     lastPidOutput = 0;
-    driveTank(speed, speed);
+    driveTank(constrain(speed + steerBack, 0, 255), constrain(speed - steerBack, 0, 255));
     return;
   }
 
@@ -1644,6 +1678,7 @@ void followWall() {
   // robot towards the open side. Leaving D out until then made slow motors worse with timed turns; try it again with gyro turns.
   float output = pidCompute(&pidWall, error);
   lastPidOutput = output;
+  output += steerBack;
 
   // In skid-steer, the robot turns toward the SLOWER side
   int leftSpeed  = constrain(speed + (int)output, 0, 255);
@@ -1658,6 +1693,7 @@ void followWall() {
       Serial.print(" l=");      Serial.print(left, 0);
       Serial.print(" r=");      Serial.print(right, 0);
       Serial.print(" err=");    Serial.print(error, 1);
+      Serial.print(" swing=");  Serial.print(swing, 0);
       Serial.print(" out=");    Serial.print(output, 0);
       Serial.print(" L=");      Serial.print(leftSpeed);
       Serial.print(" R=");      Serial.println(rightSpeed);

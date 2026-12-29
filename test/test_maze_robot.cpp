@@ -43,6 +43,8 @@ int gyroMisses = 0;              // this many calls to the gyro get no answer
 double gyroRestDps = 15;         // what it reads standing still
 double gyroGain = 1;             // what it reads for each real deg/s: 0 = frozen, -1 = mounted upside down
 bool handShakes = false;         // someone is moving the robot
+double slewDps = 0;              // deg/s the nose drifts to the left while it drives
+bool gyroHangs = false;          // it still answers, but with the same reading every time
 
 unsigned long nowUs() { return clockUs; }
 
@@ -68,7 +70,12 @@ void tick(unsigned long us) {
 }
 
 bool gyroAnswers() { return gyroFitted && (gyroMisses == 0 || gyroMisses-- == 0); }
-double gyroDps() { return gyroRestDps + gyroGain * turnDps + (handShakes ? 10 * sin(clockUs / 5e4) : 0); }
+double gyroDps() {
+  static double reading = 0;
+  double noise = 0.2 * sin(clockUs / 700.0);  // a real one never reads quite the same twice
+  if (!gyroHangs) reading = gyroRestDps + gyroGain * (turnDps + slewDps) + noise + (handShakes ? 10 * sin(clockUs / 5e4) : 0);
+  return reading;
+}
 
 int analogRead(int pin) {
   tick(20);
@@ -1095,6 +1102,110 @@ void deadRightSensorFollowsTheLeftWall() {  // never saw both walls, so it aims 
   CHECK(s.mostLeft < 5 && s.mostRight < 5);
 }
 
+// In the middle of a corridor, some time after a turn that ended on the gyro.
+void driveOnAfterAGyroTurn() {
+  gyroFitted = true;
+  bootIntoCorridor(CLEAR);
+  walls(CLEAR, 14, 14);
+  startTurn(TURN_LEFT, STATE_WALL_FOLLOWING);
+  CHECK(runUntil(STATE_WALL_FOLLOWING, 3000) >= 0);
+  runFor(4000);
+}
+
+Steering swinging(double dps) {  // for half a second, with the walls no closer yet
+  slewDps = dps;
+  Steering s = steeringOver(500);
+  slewDps = 0;
+  return s;
+}
+
+void swingToTheLeftIsSteeredBack() {
+  driveOnAfterAGyroTurn();
+  Steering s = swinging(20);
+  CHECK(s.mostRight >= 10 * KP_GYRO && s.mostLeft < 5);
+}
+
+void swingToTheRightIsSteeredBack() {
+  driveOnAfterAGyroTurn();
+  Steering s = swinging(-20);
+  CHECK(s.mostLeft >= 10 * KP_GYRO && s.mostRight < 5);
+}
+
+void swingIsSteeredBackWithNoWallInSight() {  // in a junction, where nothing else keeps it straight
+  driveOnAfterAGyroTurn();
+  walls(CLEAR, CLEAR, CLEAR);
+  runFor(200);
+  Steering s = swinging(20);
+  CHECK(currentState == STATE_WALL_FOLLOWING);
+  CHECK(s.mostRight >= 10 * KP_GYRO && s.mostLeft < 5);
+}
+
+void swingIsForgotten() {  // or the gyro's drift would add up and push the robot off the middle
+  driveOnAfterAGyroTurn();
+  CHECK(swinging(20).mostRight >= 10 * KP_GYRO);
+  runFor(6000);
+  Steering s = steeringOver(500);
+  CHECK(currentState == STATE_WALL_FOLLOWING);
+  CHECK(s.mostLeft < 8 && s.mostRight < 8);
+}
+
+void gyroDoesNotSteerBeforeItsFirstTurn() {  // upside down it would steer into the wall, and only a turn shows that
+  gyroFitted = true;
+  gyroGain = -1;
+  bootIntoCorridor(CLEAR);
+  walls(CLEAR, 14, 14);
+  runFor(1500);
+  Steering s = swinging(20);
+  CHECK(s.mostLeft < 5 && s.mostRight < 5);
+}
+
+void gyroThatRestartsInACorridorDoesNotSteer() {  // asleep it reads 0, which looks like a steady swing the other way
+  driveOnAfterAGyroTurn();
+  mpu = {};
+  Steering s = steeringOver(1500);
+  CHECK(s.mostLeft < 8 && s.mostRight < 8);
+  CHECK_ANGLE(turned(TURN_LEFT), 90);
+}
+
+void gyroThatHangsInACorridorDoesNotSteer() {  // stuck in the middle of a swing, it would steer the robot into the wall
+  driveOnAfterAGyroTurn();
+  slewDps = 30;
+  runFor(100);
+  gyroHangs = true;
+  slewDps = 0;
+  runFor(500);
+  Steering s = steeringOver(1000);
+  CHECK(s.mostLeft < 5 && s.mostRight < 5);
+}
+
+void gyroUnpluggedInACorridorDoesNotSteer() {
+  driveOnAfterAGyroTurn();
+  CHECK(swinging(20).mostRight >= 10 * KP_GYRO);
+  gyroFitted = false;
+  Steering s = steeringOver(1000);
+  CHECK(currentState == STATE_WALL_FOLLOWING);
+  CHECK(s.mostLeft < 5 && s.mostRight < 5);
+}
+
+void readingAfterAGapDoesNotCountForTheGap() {  // a loose plug, or a turn in the line maze just before the wall maze
+  driveOnAfterAGyroTurn();
+  gyroFitted = false;
+  runFor(1000);
+  gyroFitted = true;
+  slewDps = 30;
+  Steering s = steeringOver(60);  // 2 degrees by now
+  CHECK(s.mostRight < 25 && s.mostLeft < 5);
+}
+
+void lostReadingInACorridorKeepsTheGyro() {  // it is read there hundreds of times a run, and the turns need it more
+  driveOnAfterAGyroTurn();
+  gyroMisses = 2;  // the first try and the second
+  runFor(200);
+  CHECK(gyroMisses == 0);
+  CHECK(!printed("turns are timed"));
+  CHECK_ANGLE(turned(TURN_LEFT), 90);
+}
+
 // Each test gets its own process, because the sketch keeps state in function statics.
 #define TEST(f) {#f, f}
 // The network that guesses where the robot is (PlaceNet.h). It only advises, so these check what it says, not what the robot does.
@@ -1642,6 +1753,11 @@ const struct { const char* name; void (*run)(); } tests[] = {
   TEST(gyroMountedUpsideDownDoesNotEndTheRun), TEST(gyroThatRestartedIsWokenForTheNextTurn), TEST(gyroThatRestartsInATurnEndsItOnTheTimer),
   TEST(wrongGyroOnAHalfUsedPackDoesNotEndTheRun), TEST(stalledTurnKeepsTheGyro),
   TEST(waitingAfterAGyroTurnDoesNotShortenTheDriveOut),
+  TEST(swingToTheLeftIsSteeredBack), TEST(swingToTheRightIsSteeredBack),
+  TEST(swingIsSteeredBackWithNoWallInSight), TEST(swingIsForgotten),
+  TEST(gyroDoesNotSteerBeforeItsFirstTurn), TEST(gyroThatRestartsInACorridorDoesNotSteer),
+  TEST(gyroThatHangsInACorridorDoesNotSteer), TEST(gyroUnpluggedInACorridorDoesNotSteer), TEST(readingAfterAGapDoesNotCountForTheGap),
+  TEST(lostReadingInACorridorKeepsTheGyro),
   TEST(tapeUnderOneMiddleSensorHigh), TEST(tapeUnderOneMiddleSensorLow),
   TEST(tapeUnderBothMiddleSensorsHigh), TEST(tapeUnderBothMiddleSensorsLow),
   TEST(tapeUnderAllSensorsHigh), TEST(tapeUnderAllSensorsLow),
