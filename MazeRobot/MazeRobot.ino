@@ -226,6 +226,8 @@ void measureFinalCoast();
 // -- Motor Direction Expander --
 #define EXP_I2C_HZ       400000   // Wire1 clock, for the MCP23008 and the gyro; drop to 100000 if long wires cause NACKs
 #define I2C_TIMEOUT_US     5000   // Give up on a call after this. The core waits 100 ms, too long with the motors running
+#define I2C_FREE_CLOCKS       9   // Clock pulses to free a held data line: the 8 bits of a byte and its answer
+#define I2C_FREE_STEP_US      5   // Wait after each change of a line. A pulse has 4, so 9 pulses take 0.2 ms
 
 // -- Wheel Encoder Calibration --
 #define ENC_SLOTS_PER_REV    20   // Slots in the encoder disk (one RISING edge per slot)
@@ -541,18 +543,44 @@ bool expSetDirs(uint8_t bits) {
   return i2cWriteReg(EXP_ADDR, EXP_REG_OLAT, bits) && i2cWriteReg(EXP_ADDR, EXP_REG_IODIR, 0x00);
 }
 
-// expInit: all outputs LOW (both sides coast), then GP0-GP7 as outputs.
-bool expInit() {
+// i2cPull: pull a Qwiic line low, or let it go. Never drive it high: the lines are level-shifted.
+void i2cPull(uint8_t pin, bool low) {
+  digitalWrite(pin, LOW);
+  pinMode(pin, low ? OUTPUT : INPUT_PULLUP);
+  delayMicroseconds(I2C_FREE_STEP_US);
+}
+
+// i2cStart: start Wire1, and free the data line first if a chip holds it low. The gyro does that when the UNO
+// is reset, or noise adds a clock pulse, in the middle of a reading. The core only reports a busy bus then.
+// Every pulse ends in a STOP, because the gyro's next bit can pull the line low again.
+// Returns true if the line was held and is free now. Uses no new interrupts (core 1.5.3 keeps those of the first begin()).
+bool i2cStart() {
+  bool held = digitalRead(WIRE1_SDA_PIN) == LOW;   // Read first: end() lets go of both lines, which can be all it takes
+  Wire1.end();
+  for (uint8_t i = 0; i < I2C_FREE_CLOCKS && digitalRead(WIRE1_SDA_PIN) == LOW; i++) {
+    i2cPull(WIRE1_SCL_PIN, true);
+    i2cPull(WIRE1_SDA_PIN, true);
+    i2cPull(WIRE1_SCL_PIN, false);
+    i2cPull(WIRE1_SDA_PIN, false);
+  }
+  bool freed = held && digitalRead(WIRE1_SDA_PIN) == HIGH;
   Wire1.begin();
   Wire1.setClock(EXP_I2C_HZ);
   Wire1.setWireTimeout(I2C_TIMEOUT_US);
+  return freed;
+}
+
+// expInit: all outputs LOW (both sides coast), then GP0-GP7 as outputs.
+bool expInit() {
+  i2cStart();
   expOut = 0;
   expOk = expSetDirs(expOut);
   return expOk;
 }
 
 // motorDir: set both direction bits of one motor with a single latch write.
-// A lost write is tried once more, because a turn commands each side only once.
+// A lost write is tried once more, because a turn commands each side only once, and
+// once again if the data line was held low and could be freed.
 // Returns false if that fails too. expOk then stays false, so the other side's write
 // cannot hide the failure from loop(), which stops the robot.
 bool motorDir(const Motor* m, bool in1, bool in2) {
@@ -560,7 +588,7 @@ bool motorDir(const Motor* m, bool in1, bool in2) {
   next = in1 ? (next | (1 << m->in1Bit)) : (next & ~(1 << m->in1Bit));
   next = in2 ? (next | (1 << m->in2Bit)) : (next & ~(1 << m->in2Bit));
   if (!expOk || next == expOut) return expOk;
-  expOk = expSetDirs(next) || expSetDirs(next);
+  expOk = expSetDirs(next) || expSetDirs(next) || (i2cStart() && expSetDirs(next));
   if (expOk) expOut = next;
   return expOk;
 }

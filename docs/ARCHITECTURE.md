@@ -96,6 +96,12 @@ Turns are timed (`TURN_90_DURATION`) from the start if no gyro answers or the ro
 
 Later steps, not built: holding a heading in the line maze, a map of the maze, and the shortest path back.
 
+## Qwiic Bus
+
+The MCP23008 and the gyro share `Wire1`. If the UNO is reset, or noise adds a clock pulse, in the middle of a gyro reading, the gyro can keep the data line low. The core then only reports a busy bus, so no direction write gets through. `i2cStart()` (Section 4) frees the line with up to `I2C_FREE_CLOCKS` (9) clock pulses, each ending in a STOP, and starts `Wire1` again. If the line is high it sends no pulses. They take at most about 0.2 ms, the whole recovery an estimated 0.3 to 0.5 ms.
+
+It runs at startup, and in `motorDir()` after a direction write has failed twice. If the line was held and is free again, the write is tried once more. Otherwise, or if that fails too, the robot stops with the MCP23008 error. This comes from reading the driver's source and is checked in the tests only: the fault has not been seen, nor the cure tried, on hardware.
+
 ## Run Log
 
 `logRun()` adds a 20-byte row to a ring buffer of `RUN_LOG_ROWS` (400) every `RUN_LOG_EVERY_MS` (200 ms) and at every change of state, so it holds about the last 80 s. When it is full the oldest rows go, because the end of a run explains the stop. It also counts the run's statistics, except the distance driven in each maze, which `encoderUpdate()` adds up. `noteStop()` adds the last row, before the motors stop, and keeps the reason. It prints nothing, because serial output would delay the stop.

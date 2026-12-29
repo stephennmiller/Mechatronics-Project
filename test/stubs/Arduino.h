@@ -29,7 +29,9 @@ inline unsigned long micros() { tick(1); return nowUs(); }
 inline unsigned long millis() { return micros() / 1000; }
 inline void delay(unsigned long ms) { tick(ms * 1000); }
 inline void delayMicroseconds(unsigned int us) { tick(us); }
-inline void pinMode(int, int) {}
+void pinMode(int pin, int mode);       // These three work on the Qwiic lines only, see Wire.h
+void digitalWrite(int pin, int level);
+int digitalRead(int pin);
 inline int digitalPinToInterrupt(int pin) { return pin; }
 inline void noInterrupts() {}
 inline void interrupts() {}
